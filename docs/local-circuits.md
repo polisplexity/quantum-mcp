@@ -1616,6 +1616,53 @@ with at least 0.000001 µs between samples. This local ensemble model
 assumes a single symmetric fluctuator, instantaneous pulses and no other
 loss. It uses no sampling, device measurements or calibration.
 
+### What changes if we measure during the pulse?
+
+Use `qutip_zeno` on `qutip-serve` to model repeated Z measurements on the
+**same** qubit. Start in |0⟩, divide one square pulse into N equal intervals
+and measure after each interval, including the endpoint. Each observed
+state becomes the input to the next interval. There is no reset or feedback.
+For the example in `qutip_capabilities` under `zeno.example`, call the tool
+with these arguments.
+
+```json
+{"request":{"schema_version":1,"drive_rad_per_us":3.141592653589793,"detuning_rad_per_us":0,"duration_us":1,"measurements":2}}
+```
+
+Without an intermediate measurement this π pulse takes the qubit to |1⟩.
+With a measurement halfway through, the four two-bit records are equally
+likely. Both 00 and 10 end at zero. Only 00 stays at zero at every reading.
+
+| Pulse area on resonance | N | Final zero | All readings zero | Returned to zero | Zero without intermediate measurements |
+|---|---:|---:|---:|---:|---:|
+| π | 1 | 0 | 0 | 0 | 0 |
+| π | 2 | 0.5 | 0.25 | 0.25 | 0 |
+| π | 4 | 0.625 | 0.530790 | 0.094210 | 0 |
+| 2π | 2 | 1 | 0 | 1 | 1 |
+
+The four columns correspond to `final_ground_probability`,
+`all_ground_probability`, `returned_ground_probability` and
+`uninterrupted_ground_probability`. The third counts histories that visited
+|1⟩ at least once before the last zero. All probabilities are unconditional.
+Each `series` starts at the first measurement. The uninterrupted control
+evaluates a separate coherent evolution at each time. Use `qutip_rabi`
+with a time grid starting at zero to check that control.
+
+Set `measurements` to an integer from 1 to 100 and `duration_us` to
+1e-6 through 10 µs. Use a drive Ω of zero or 1e-9 through 10 rad/µs
+and detuning Δ from −10 through 10 rad/µs. With ω = hypot(Ω, Δ),
+the transition probability per step is q = (Ω/ω)² sin²(ωT/(2N)),
+or zero with no drive. The independent checks after k measurements are
+(1 + (1 − 2q)ᵏ)/2 for a final zero and (1 − q)ᵏ for an all-zero record.
+At fixed duration, frequent projections can suppress transitions
+(the quantum Zeno effect). The finite-N result depends on pulse area.
+Values in the table are rounded. Very small probabilities may round to
+zero in floating-point arithmetic. These are ideal local predictions
+without measurement duration, readout error, decoherence or hardware data.
+
+To reproduce the checks with QuTiP 5.3.0 and MCP available, run
+`python -m unittest discover -s tests -p "test_qutip_zeno.py" -v`.
+
 ### How long should a constant pulse last?
 
 Use `qutip_rabi` on `qutip-serve` with the request from

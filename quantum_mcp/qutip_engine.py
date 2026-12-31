@@ -368,6 +368,62 @@ def ramsey_field(request: dict) -> dict:
             "series": series}
 
 
+def prepare_zeno(request: dict) -> dict:
+    """Define N ideal Z readouts, including the pulse endpoint but not preparation."""
+    fields = {"schema_version", "drive_rad_per_us", "detuning_rad_per_us", "duration_us", "measurements"}
+    if type(request) is not dict or request.keys() != fields:
+        raise ValueError("Expected exactly " + ", ".join(sorted(fields)))
+    n = circuits._integer(request["measurements"], "measurements", 1, 100)
+    duration = request["duration_us"]
+    _bounded(duration, "duration_us", 1e-6, 10)
+    pulse = prepare_rabi({k: request[k] for k in ("schema_version", "drive_rad_per_us",
+                          "detuning_rad_per_us")} | {"times_us": [0, duration]})
+    return {**request, "input_sha256": digest(request), "initial_state": "|0>",
+            "hamiltonian_over_hbar": pulse["hamiltonian_over_hbar"], "pulse": "constant",
+            "solver": "unitary propagation and ideal Z projections", "time_unit": "us",
+            "times_us": [duration*(i/n) for i in range(1, n+1)], "interval_us": duration/n,
+            "reset": False, "feedback": False, "measurement_duration_us": 0}
+
+
+def zeno(request: dict) -> dict:
+    """Keep the unbroken all-zero history separate from paths that visited |1>."""
+    meta = prepare_zeno(request)
+    installed = require_sdk()
+    import qutip as qt
+
+    p0, p1 = (qt.basis(2, i).proj().to("dense") for i in range(2))
+    h = ((meta["drive_rad_per_us"]*qt.sigmax() + meta["detuning_rad_per_us"]*qt.sigmaz())/2).to("dense")
+    u = (-1j*meta["interval_us"]*h).expm()
+    from_zero = u*p0*u.dag()
+    _check_state(from_zero)
+    # Both branches are unnormalized. The second sums all histories with
+    # an earlier excitation, even when their current state is ground.
+    unbroken, visited = 1., 0*p0
+    series = {k: [] for k in ("ground", "excited", "all_ground", "returned_ground", "uninterrupted_ground")}
+    for t in meta["times_us"]:
+        prior = u*visited*u.dag()
+        first = unbroken*from_zero
+        _check_state(prior + first)
+        stay = _real(qt.expect(p0, first))
+        returned = _real(qt.expect(p0, prior))
+        excited = _real(qt.expect(p1, prior + first))
+        total = fsum((stay, returned, excited))
+        if min(stay, returned, excited) < 0 or abs(total-1) > 1e-12:
+            raise RuntimeError("Invalid projected history weights")
+        unbroken, returned, excited = stay/total, returned/total, excited/total
+        visited = returned*p0 + excited*p1
+        free = (-1j*t*h).expm()*qt.basis(2, 0)
+        free_state = free.proj()
+        _check_state(free_state)
+        series["ground"].append(min(1., unbroken + returned))
+        series["excited"].append(excited)
+        series["all_ground"].append(unbroken)
+        series["returned_ground"].append(returned)
+        series["uninterrupted_ground"].append(_real(qt.expect(p0, free_state))/_real(free_state.tr()))
+    return {**meta, "execution_kind": "local-dynamics", "versions": {"qutip": installed},
+            "series": series}
+
+
 def rabi(request: dict) -> dict:
     """Evolve a driven two-level system with no collapse operators."""
     metadata = prepare_rabi(request)

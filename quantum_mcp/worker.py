@@ -39,7 +39,7 @@ def main(operation):
     raw = sys.stdin.buffer.read(api.MAX_BYTES + 1)
     if len(raw) > api.MAX_BYTES or operation not in (
             "solve", "compare", "tket_compile", "mqt_generate", "pennylane_gradient",
-            "qutip_simulate", "qutip_relaxation", "qutip_hahn_echo", "qutip_rabi", "qutip_frequency_sweep",
+            "qutip_simulate", "qutip_relaxation", "qutip_hahn_echo", "qutip_rabi", "qutip_zeno", "qutip_frequency_sweep",
             "qutip_cavity_exchange", "qutip_cavity_emission", "qutip_photon_g2", "qutip_photon_counts",
             "qutip_photon_detector", "qutip_ramsey_field", "qutip_thermometry",
             "qutip_tomography", "qutip_helstrom",
@@ -290,6 +290,10 @@ def main(operation):
         sys.addaudithook(runtime.worker_offline)
         from .qutip_engine import frequency_sweep
         result = frequency_sweep(json.loads(raw))
+    elif operation == "qutip_zeno":
+        sys.addaudithook(runtime.worker_offline)
+        from .qutip_engine import zeno
+        result = zeno(json.loads(raw))
     elif operation == "qutip_rabi":
         sys.addaudithook(runtime.worker_offline)
         from .qutip_engine import rabi

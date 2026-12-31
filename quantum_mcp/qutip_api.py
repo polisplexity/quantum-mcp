@@ -22,7 +22,7 @@ def qutip_capabilities() -> dict[str, Any]:
         "product": "Polisplexity Quantum MCP", "version": __version__,
         "schema_version": 1, "execution": "local-only", "device": "CPU",
         "operations": ["qutip_capabilities", "qutip_example", "qutip_simulate", "qutip_relaxation",
-                       "qutip_hahn_echo", "qutip_rabi", "qutip_frequency_sweep", "qutip_cavity_exchange",
+                       "qutip_hahn_echo", "qutip_rabi", "qutip_zeno", "qutip_frequency_sweep", "qutip_cavity_exchange",
                        "qutip_cavity_emission", "qutip_photon_g2", "qutip_photon_counts",
                        "qutip_photon_detector", "qutip_ramsey_field", "qutip_thermometry",
                        "qutip_tomography", "qutip_helstrom", "qutip_bell_witness", "qutip_fluorescence",
@@ -288,6 +288,14 @@ def qutip_capabilities() -> dict[str, Any]:
             "series": ["excited", "ground", "x", "y", "purity", "trace"],
             "example": {"schema_version": 1, "drive_rad_per_us": 2, "half_span_rad_per_us": 8,
                         "duration_us": 1, "times_us": [0, .5, 1]}},
+        "zeno": {
+            "initial_state": "|0>", "pulse": "constant", "zero_drive_allowed": True,
+            "positive_drive_rad_per_us": [qutip_engine.MIN_DRIVE, 10],
+            "detuning_rad_per_us": [-10, 10], "duration_us": [1e-6, 10], "measurements": [1, 100],
+            "protocol": "equally spaced instantaneous Z measurements including the endpoint, no reset or feedback",
+            "series": ["ground", "excited", "all_ground", "returned_ground", "uninterrupted_ground"],
+            "example": {"schema_version": 1, "drive_rad_per_us": pi, "detuning_rad_per_us": 0,
+                        "duration_us": 1, "measurements": 2}},
         "rabi": {"initial_state": "|0>", "pulse": "constant", "zero_drive_allowed": True,
                  "positive_drive_rad_per_us": [qutip_engine.MIN_DRIVE, 10],
                  "detuning_rad_per_us": [-10, 10], "series": ["excited", "ground", "purity", "trace"],
@@ -996,6 +1004,40 @@ def qutip_hahn_echo(request: dict[str, Any]) -> dict[str, Any]:
     return runtime.execute_sync("qutip_hahn_echo", request)
 
 
+def qutip_zeno(request: dict[str, Any]) -> dict[str, Any]:
+    """Compare the final Z outcome, the entire measurement history and an uninterrupted pulse."""
+    return runtime.execute_sync("qutip_zeno", request)
+
+
+def _zeno_reference(meta):
+    """For a symmetric two-state chain, the population imbalance decays by 1-2q per step."""
+    frequency, peak, _ = _rabi_parameters(meta)
+    flip = peak*sin(frequency*meta["interval_us"]/2)**2
+    steps = range(1, meta["measurements"]+1)
+    ground = [(1+(1-2*flip)**i)/2 for i in steps]
+    unbroken = [(1-flip)**i for i in steps]
+    return {"ground": ground, "excited": [1-p for p in ground], "all_ground": unbroken,
+            "returned_ground": [max(0., p-s) for p, s in zip(ground, unbroken, strict=True)],
+            "uninterrupted_ground": [1-peak*sin(frequency*t/2)**2 for t in meta["times_us"]]}
+
+
+def _zeno_summary(series, maximum):
+    if maximum > 1e-12 or any(not 0 <= x <= 1 for seq in series.values() for x in seq):
+        raise RuntimeError("Invalid measurement probabilities")
+    previous = 1.
+    for p, e, s, r in zip(series["ground"], series["excited"], series["all_ground"],
+                          series["returned_ground"], strict=True):
+        if abs(p+e-1) > 1e-12 or abs(s+r-p) > 1e-12 or s > previous or s > p:
+            raise RuntimeError("Inconsistent measurement histories")
+        previous = s
+    return {"final_ground_probability": series["ground"][-1],
+            "all_ground_probability": series["all_ground"][-1],
+            "returned_ground_probability": series["returned_ground"][-1],
+            "uninterrupted_ground_probability": series["uninterrupted_ground"][-1],
+            "abs_tolerance": 1e-12, "reference_method": "symmetric two-state transition probabilities",
+            "physical_device": False, "sampling": False}
+
+
 def qutip_rabi(request: dict[str, Any]) -> dict[str, Any]:
     """Predict excitation during a constant pulse and the first ideal peak."""
     return runtime.execute_sync("qutip_rabi", request)
@@ -1479,6 +1521,8 @@ def _telegraph_reference(meta):
 
 
 def _reference(metadata):
+    if "measurements" in metadata:
+        return _zeno_reference(metadata)
     if "memory_weights" in metadata:
         return _memory_model(metadata)[0]
     if "resource_weights" in metadata:
@@ -1699,6 +1743,8 @@ def check_result(metadata, result):
                        physical_device=False, sampling=False)
     elif "waits_us" in metadata:
         checked.update(_double_passage_summary(metadata, result["series"], reference))
+    elif "measurements" in metadata:
+        checked.update(_zeno_summary(result["series"], maximum))
     elif "drive_rad_per_us" in metadata:
         for p, q in zip(result["series"]["excited"], result["series"]["ground"], strict=True):
             if not (0 <= p <= 1 and 0 <= q <= 1 and abs(p+q-1) <= TOLERANCE):
@@ -1783,6 +1829,16 @@ def serve():
         own midpoint X pulse. Return signed means and contrast without sampling.
         """
         return await runtime.execute("qutip_hahn_echo", request)
+
+    async def qutip_zeno(request: dict[str, Any]) -> dict[str, Any]:
+        """How does measuring a driven qubit change the probability of finding it in |0>?
+
+        See zeno.example in qutip_capabilities. Start in |0> and measure in Z
+        after every equal interval, including the last. Compare the final
+        population, all-zero record, return paths and uninterrupted evolution.
+        Ideal instantaneous projections without reset, feedback or sampling.
+        """
+        return await runtime.execute("qutip_zeno", request)
 
     async def qutip_rabi(request: dict[str, Any]) -> dict[str, Any]:
         """Predict excitation from |0> during a constant pulse, without damping.
@@ -2086,7 +2142,7 @@ def serve():
 
     hints = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
     for fn in (qutip_capabilities, qutip_example, qutip_simulate, qutip_relaxation,
-               qutip_hahn_echo, qutip_rabi, qutip_frequency_sweep, qutip_cavity_exchange,
+               qutip_hahn_echo, qutip_rabi, qutip_zeno, qutip_frequency_sweep, qutip_cavity_exchange,
                qutip_cavity_emission, qutip_photon_g2, qutip_photon_counts, qutip_photon_detector,
                qutip_ramsey_field, qutip_thermometry, qutip_tomography, qutip_helstrom,
                qutip_bell_witness, qutip_fluorescence, qutip_lifetime, qutip_homodyne,
