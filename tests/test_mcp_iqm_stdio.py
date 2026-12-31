@@ -4,11 +4,10 @@ Via de uso real: la persona usuaria pide validar una puerta CZ sobre la linea si
 colocaciones permitidas. Es SIMULACION local en CPU (iqm-client 28.0.0, dispositivo sintetico): sin hardware ni proveedor.
 Oraculo a mano, independiente de iqm_api.check_result: P(11) = sin^2(pi*n/8) con n en octavos de vuelta
 (n=0 -> 0, n=2 -> 1/2, n=4 -> 1, n=1 -> (1-cos(pi/4))/2); 00 y 11 son las unicas salidas posibles; la puerta move y las
-parejas no adyacentes (QB1,QB3) se rechazan sin muestrear. Se omite si faltan mcp o el entorno IQM (dependencia ausente).
+parejas no adyacentes (QB1,QB3) se rechazan sin muestrear. Set QUANTUM_MCP_IQM_ENV to run this suite. A broken configuration must fail.
 """
 
 import asyncio
-import importlib.util
 import json
 import math
 import os
@@ -19,7 +18,6 @@ from pathlib import Path
 ROOT = str(Path(__file__).resolve().parents[1])
 LAUNCH = f"import sys; sys.path.insert(0, {ROOT!r}); from quantum_mcp.iqm_api import serve; serve()"
 IQM_ENV = os.environ.get("QUANTUM_MCP_IQM_ENV", "")
-HAVE = bool(IQM_ENV) and importlib.util.find_spec("mcp") is not None
 SECRETS = ("traceback", "site-packages", "scripts", "\\", "c:/")
 SHOTS = 2048
 
@@ -50,7 +48,7 @@ def req(layout=("QB1", "QB2"), gate="cz", n=2, seed=128):
             "shots": SHOTS, "seed": seed}
 
 
-@unittest.skipUnless(HAVE, "requires mcp and QUANTUM_MCP_IQM_ENV")
+@unittest.skipUnless(IQM_ENV, "set QUANTUM_MCP_IQM_ENV to enable this SDK test")
 class McpStdioIqmTests(unittest.TestCase):
     def test_tools_are_read_only_and_local(self):
         tools, out = asyncio.run(session_call([("iqm_capabilities", {})]))

@@ -14,7 +14,7 @@ for your platform and the selected extras, then run
 `python -m pip install --no-index --find-links wheels polisplexity-quantum-mcp==0.2.0.dev41`.
 For development from source, run the commands from the project root.
 Use the same interpreter for the tests and the CLI. To check discovery and
-two local simulations with the QuTiP extra installed, run these commands.
+two local simulations with the `qutip-local` extra installed, run these commands.
 
 ```sh
 python -m quantum_mcp --help
@@ -27,7 +27,8 @@ A skipped test leaves that path unverified. Separate SDK tests use
 Set each variable to the absolute root of the corresponding trusted virtual
 environment. Leave it unset when that SDK is unavailable. For the offline
 Qiskit source comparison, `QUANTUM_MCP_WHEEL_DIR` selects the directory
-containing the reference wheel.
+containing the reference wheel. A missing or incompatible SDK or reference
+wheel at an explicitly configured location fails its test.
 
 ```sh
 python -m quantum_mcp circuit-capabilities

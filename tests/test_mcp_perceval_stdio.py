@@ -7,11 +7,10 @@ Oraculo a mano, independiente de perceval_api.reference/check_result:
   entrada [1,1], reflectividad 0 o 1 -> el haz pasa o rebota entero: los 4096 disparos son "11"
   entrada [2,0], reflectividad 1 -> todos "20"; reflectividad 0 -> todos "02" (conservacion de fotones)
   la seleccion posterior conserva el histograma completo; la misma semilla repite los conteos.
-Se omite si faltan mcp o el entorno Perceval fijado (dependencia ausente); p. ej. quantum-pytest-env.
+Set QUANTUM_MCP_PERCEVAL_ENV to run this suite. A broken configuration must fail.
 """
 
 import asyncio
-import importlib.util
 import json
 import os
 import sys
@@ -21,7 +20,6 @@ from pathlib import Path
 ROOT = str(Path(__file__).resolve().parents[1])
 LAUNCH = f"import sys; sys.path.insert(0, {ROOT!r}); from quantum_mcp.perceval_api import serve; serve()"
 ENV = os.environ.get("QUANTUM_MCP_PERCEVAL_ENV", "")
-HAVE = bool(ENV) and importlib.util.find_spec("mcp") is not None
 SECRETS = ("traceback", "site-packages", "scripts", "\\", "c:/")
 SHOTS = 4096
 
@@ -52,7 +50,7 @@ def req(photons=(1, 1), r=0.5, post="split", seed=812, shots=SHOTS):
             "seed": seed, "shots": shots}
 
 
-@unittest.skipUnless(HAVE, "requires mcp and QUANTUM_MCP_PERCEVAL_ENV")
+@unittest.skipUnless(ENV, "set QUANTUM_MCP_PERCEVAL_ENV to enable this SDK test")
 class McpStdioPercevalTests(unittest.TestCase):
     def run_ok(self, request):
         (failed, text), = simulate(request)

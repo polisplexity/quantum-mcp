@@ -7,11 +7,10 @@ Oraculo a mano, independiente de mitiq_api.check_result:
   angulo pi, p=0 -> Z=-1: todos los disparos son "1", zne = (3*(-1) - (-1))/2 = -1 exacto
   angulo pi/2 (1.5707963267948966), p=0.15 -> cos=0 => Z=0 en ambas escalas (media de "1" cerca de N/2)
   presupuesto: total_shots = 3*N*semillas; la misma entrada repite los conteos; semillas repetidas se rechazan.
-Se omite si faltan mcp o el entorno Mitiq fijado (dependencia ausente); p. ej. quantum-pytest-env.
+Set QUANTUM_MCP_MITIQ_ENV to run this suite. A broken configuration must fail.
 """
 
 import asyncio
-import importlib.util
 import json
 import math
 import os
@@ -22,7 +21,6 @@ from pathlib import Path
 ROOT = str(Path(__file__).resolve().parents[1])
 LAUNCH = f"import sys; sys.path.insert(0, {ROOT!r}); from quantum_mcp.mitiq_api import serve; serve()"
 MITIQ_ENV = os.environ.get("QUANTUM_MCP_MITIQ_ENV", "")
-HAVE = bool(MITIQ_ENV) and importlib.util.find_spec("mcp") is not None
 SECRETS = ("traceback", "site-packages", "scripts", "\\", "c:/")
 N = 512
 
@@ -52,7 +50,7 @@ def req(angle, p, seeds=(1, 2, 3), shots=N):
     return {"schema_version": 1, "angle_rad": angle, "depolarizing_p": p, "shots": shots, "seeds": list(seeds)}
 
 
-@unittest.skipUnless(HAVE, "requires mcp and QUANTUM_MCP_MITIQ_ENV")
+@unittest.skipUnless(MITIQ_ENV, "set QUANTUM_MCP_MITIQ_ENV to enable this SDK test")
 class McpStdioMitiqTests(unittest.TestCase):
     def run_ok(self, request):
         (failed, text), = zne(request)
