@@ -1,0 +1,168 @@
+{
+  "credit": {
+    "title": "D-Wave Inspector v3 test recordings",
+    "copyright": "Copyright 2019 D-Wave Systems Inc.",
+    "url": "https://github.com/dwavesystems/dwave-inspector/tree/7bbb79f48f4b336f3060df3ec97c4c5bd5a75bde/tests/fixtures/cassettes/v3",
+    "license": "Apache-2.0",
+    "license_file": "LICENSE.dwave",
+    "license_url": "https://github.com/dwavesystems/dwave-inspector/blob/7bbb79f48f4b336f3060df3ec97c4c5bd5a75bde/LICENSE",
+    "changes": "Selected scientific fields and omitted transport and identity data. Decoded the requests to sparse coefficients and normalized case names. Preserved qp answers and original timing values."
+  },
+  "solver": "Advantage2_system1.5",
+  "graph_id": "018d6fa6d0",
+  "date": "2025-08-28",
+  "topology": {
+    "type": "zephyr",
+    "shape": [
+      12,
+      4
+    ]
+  },
+  "num_reads_range": [
+    1,
+    10000
+  ],
+  "timing_unit": "microsecond",
+  "properties_sha256": "1383bf43e76365244e400d1eb8a4a592d4c8d4dbe00876f1cbc031b6962173a8",
+  "cases": [
+    {
+      "fixture": "triangle-ising",
+      "type": "ising",
+      "variables": [
+        0,
+        1,
+        12
+      ],
+      "linear": [
+        0,
+        0,
+        0
+      ],
+      "quadratic": [
+        [
+          0,
+          1,
+          1
+        ],
+        [
+          0,
+          12,
+          1
+        ],
+        [
+          1,
+          12,
+          1
+        ]
+      ],
+      "offset": 0,
+      "reads": 100,
+      "source_sha256": "b12e6c0917815f3ab9c9ad3ca066f7acdfaffff79a98fd864a198da283927d84",
+      "answer": {
+        "solutions": "QIDAoCBg",
+        "energies": "AAAAAAAA8L8AAAAAAADwvwAAAAAAAPC/AAAAAAAA8L8AAAAAAADwvwAAAAAAAPC/",
+        "timing": {
+          "qpu_sampling_time": 11454.0,
+          "qpu_anneal_time_per_sample": 20.0,
+          "qpu_readout_time_per_sample": 33.97,
+          "qpu_access_time": 46042.8,
+          "qpu_access_overhead_time": 439.2,
+          "qpu_programming_time": 34588.8,
+          "qpu_delay_time_per_sample": 60.57,
+          "total_post_processing_time": 1.0,
+          "post_processing_overhead_time": 1.0
+        },
+        "num_occurrences": "EwAAABAAAAANAAAADwAAABUAAAAQAAAA",
+        "format": "qp",
+        "active_variables": "AAAAAAEAAAAMAAAA",
+        "num_variables": 4800
+      }
+    },
+    {
+      "fixture": "triangle-qubo",
+      "type": "qubo",
+      "variables": [
+        0,
+        1,
+        12
+      ],
+      "linear": [
+        0,
+        0,
+        0
+      ],
+      "quadratic": [
+        [
+          0,
+          1,
+          1
+        ],
+        [
+          0,
+          12,
+          1
+        ],
+        [
+          1,
+          12,
+          1
+        ]
+      ],
+      "offset": 0,
+      "reads": 100,
+      "source_sha256": "74d795a9b564729261e3e4d0795ac5d22a79496211525edd00c30669558f5c46",
+      "answer": {
+        "solutions": "QAAggA==",
+        "energies": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "timing": {
+          "qpu_sampling_time": 11454.0,
+          "qpu_anneal_time_per_sample": 20.0,
+          "qpu_readout_time_per_sample": 33.97,
+          "qpu_access_time": 46043.6,
+          "qpu_access_overhead_time": 7638.4,
+          "qpu_programming_time": 34589.6,
+          "qpu_delay_time_per_sample": 60.57,
+          "total_post_processing_time": 1.0,
+          "post_processing_overhead_time": 1.0
+        },
+        "num_occurrences": "EgAAABMAAAAdAAAAIgAAAA==",
+        "format": "qp",
+        "active_variables": "AAAAAAEAAAAMAAAA",
+        "num_variables": 4800
+      }
+    },
+    {
+      "fixture": "single-ising",
+      "type": "ising",
+      "variables": [
+        0
+      ],
+      "linear": [
+        1
+      ],
+      "quadratic": [],
+      "offset": 0,
+      "reads": 100,
+      "source_sha256": "cf73092521ad21c4ff2ce74c01a9d00868e2755ec4dda797eb6c6f62ed352801",
+      "answer": {
+        "solutions": "AA==",
+        "energies": "AAAAAAAA8L8=",
+        "timing": {
+          "qpu_sampling_time": 10388.0,
+          "qpu_anneal_time_per_sample": 20.0,
+          "qpu_readout_time_per_sample": 23.31,
+          "qpu_access_time": 44976.4,
+          "qpu_access_overhead_time": 352.6,
+          "qpu_programming_time": 34588.4,
+          "qpu_delay_time_per_sample": 60.57,
+          "total_post_processing_time": 28.0,
+          "post_processing_overhead_time": 28.0
+        },
+        "num_occurrences": "ZAAAAA==",
+        "format": "qp",
+        "active_variables": "AAAAAA==",
+        "num_variables": 4800
+      }
+    }
+  ]
+}

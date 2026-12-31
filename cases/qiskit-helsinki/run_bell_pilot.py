@@ -15,7 +15,11 @@ from bell_fixture import BELL_QASM, SHOTS, simulate
 
 
 async def open_session(stack, args):
-    config = StdioServerParameters(command=sys.executable, args=args)
+    config = StdioServerParameters(
+        command=sys.executable, args=["-B", *args],
+        env={"QISKIT_NUM_PROCS": "1", "RAYON_NUM_THREADS": "1", "OMP_NUM_THREADS": "1",
+             "OPENBLAS_NUM_THREADS": "1", "QISKIT_PARALLEL": "FALSE", "PYTHONUTF8": "1"},
+    )
     read, write = await stack.enter_async_context(stdio_client(config))
     session = await stack.enter_async_context(ClientSession(read, write))
     await session.initialize()
@@ -35,10 +39,17 @@ async def call(session, name, arguments):
     return payload
 
 
+async def open_qiskit(stack):
+    # Load native libraries before starting the server threads on Windows.
+    preload = "import scipy.linalg, qiskit_aer; " if sys.platform == "win32" else ""
+    return await open_session(stack, [
+        "-c", preload + "from qiskit_mcp_server.server import main; main()"])
+
+
 async def check():
     analytical = {"00": 0.5, "01": 0.0, "10": 0.0, "11": 0.5}
     async with AsyncExitStack() as stack:
-        qiskit = await open_session(stack, ["-c", "from qiskit_mcp_server.server import main; main()"])
+        qiskit = await open_qiskit(stack)
         aer = await open_session(stack, [str(Path(__file__).with_name("aer_fixture_mcp.py"))])
         upstream_tools = [tool.name for tool in (await qiskit.list_tools()).tools]
 
@@ -98,9 +109,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
-    report = json.dumps(asyncio.run(check()), indent=2) + "\n"
+    if args.out and args.out.exists():
+        parser.error("Choose a new output file")
+    report = json.dumps(asyncio.run(asyncio.wait_for(check(), timeout=60)), indent=2) + "\n"
     if args.out:
-        args.out.write_text(report, encoding="utf-8", newline="\n")
+        with args.out.open("x", encoding="utf-8", newline="\n") as output:
+            output.write(report)
     print(report, end="")
 
 

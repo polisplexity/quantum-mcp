@@ -1,0 +1,76 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Acceso peatonal · Urban MCP y Quantum MCP</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:3vw;max-width:1240px;background:#f4f5ef;color:#142f38;font:16px/1.45 system-ui,sans-serif}
+header,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{letter-spacing:.09em;font-size:12px;font-weight:700;border-bottom:1px solid #b4c4c5;padding-bottom:14px}
+h1{font-size:clamp(27px,3.5vw,49px);line-height:1.08;letter-spacing:-.045em;margin:24px 0 10px}
+p{margin:8px 0 16px}nav{margin:24px 0 14px}button,select{font:inherit;font-weight:600;border:1px solid #9eafb0;border-radius:8px;padding:9px 13px;color:inherit;background:#fff;cursor:pointer}
+button[aria-pressed=true],button:hover{background:#133540;color:white}main{display:grid;grid-template-columns:1.18fr 1fr;gap:22px}
+article,aside{background:white;border-radius:14px;overflow:hidden}article{background:#112e39;color:white;align-self:start}
+svg{display:block;width:100%}aside{padding:26px}small,footer{font-size:13px}footer{margin:17px 0;color:#455d65}a{color:inherit}
+.legend{padding:13px 17px;font-size:13px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;border-top:1px solid #40606b}
+h2{font-size:20px;line-height:1.2;margin:0 0 10px}.metric{font-size:44px;letter-spacing:-.045em;line-height:1.1;color:#006750}
+hr{border:0;border-top:1px solid #d9dfdb;margin:19px 0}.note{background:#edf6ef;border-radius:10px;padding:13px}
+.bar{height:8px;background:#edf1f2;border-radius:4px;overflow:hidden;margin-top:10px}.bar div{background:#047565;height:100%}
+#dist{min-height:44px;padding:6px 17px 14px;color:#dae8ec;font-size:13px}#map circle{cursor:crosshair}
+@media(max-width:800px){main{grid-template-columns:1fr}aside{padding:18px}nav{align-items:start}button,select{font-size:14px}body{padding:16px}}
+</style>
+<header><span>POLISPLEXITY &nbsp; / &nbsp; URBAN MCP × QUANTUM MCP</span><span>PRUEBA DE INVESTIGACIÓN · 15 DIC 2026</span></header>
+<h1>Dos puntos de servicio, ocho opciones</h1>
+<p>¿Qué pareja conecta a más escuelas por recorridos a pie de hasta 1,200 m? Explora las 28 combinaciones de cada zona central.</p>
+<nav><div><button id="h">Helsinki</button> <button id="a">Ámsterdam</button></div>
+<label>Comparar &nbsp;<select id="pair"></select></label></nav>
+<main><article><svg id="map" viewBox="0 0 600 600" role="img" aria-label="Red peatonal con escuelas y nodos hipotéticos"></svg>
+<div class="legend"><span style="color:#53e1b0">● Dentro del alcance</span><span>○ Fuera del alcance</span><span style="color:#ffcb6b">◆ Sitios elegidos</span></div>
+<div id="dist"></div></article>
+<aside aria-live="polite"><div class="row"><h2 id="name"></h2><small>UMBRAL · 1,200 M</small></div>
+<b class="metric" id="score"></b><div class="bar"><div id="fill"></div></div><p id="diff"></p>
+<button id="best">Mejor cobertura</button> <span id="modes"></span>
+<hr><h2>Qué midió IBM Quantum</h2><div id="ibm"></div>
+<hr><h2>Cómo leer el resultado</h2>
+<small>Urban MCP calculó las rutas y la cobertura de cada pareja. Quantum MCP codificó esos 28 puntajes en un circuito de cinco cúbits. Cuatro estados adicionales representan opciones inválidas. La frecuencia de una pareja no indica cuántas escuelas cubre.</small>
+<p><small>El caso prueba la conexión con hardware real. No demuestra una ventaja cuántica. Los sitios son hipotéticos y los registros de escuelas pueden incluir duplicados. El análisis no mide matrícula ni capacidad de atención.</small></p>
+</aside></main>
+<footer>Red peatonal y escuelas del 10 de noviembre de 2026 · <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors · ODbL 1.0</a>. El círculo marca el área de estudio de 2 km de radio. Norte arriba. Las distancias incluyen la conexión estimada desde la escuela a la red. No se verificaron accesos en campo.<br>IBM Quantum · @QPU@ · @RU@ RU en total · Trabajo @JOB@</footer>
+<script>
+const data=/*DATA*/, $=id=>document.getElementById(id);
+const tr={N:'N',NE:'NE',E:'E',SE:'SE',S:'S',SW:'SO',W:'O',NW:'NO'}, label=p=>p.sites.map(s=>tr[s]).join(' + ');
+let d;
+function choose(i){
+ d=data[i]; $('h').setAttribute('aria-pressed',i===0);$('a').setAttribute('aria-pressed',i===1);
+ $('pair').replaceChildren();
+ d.pairs.map((p,j)=>[j,p]).sort((a,b)=>b[1].score-a[1].score).forEach(([j,p])=>$('pair').add(new Option(label(p)+' · '+p.score+' registros',j)));
+ $('map').innerHTML='<path fill="none" stroke="#365660" stroke-width="1" d="'+d.streets+'"/><circle cx="300" cy="300" r="280" fill="none" stroke="#b6c7c6" stroke-dasharray="3 6"/><g id="points"></g>';
+ $('modes').replaceChildren();
+ for(const m of d.decision.valid_modes){
+   const button=document.createElement('button');
+   button.textContent='Más frecuente · '+label(d.pairs[m.index]);
+   button.onclick=()=>update(m.index);
+   $('modes').append(button);
+ }
+ update(d.optimum);
+}
+function update(j){
+ $('pair').value=j;
+ const p=d.pairs[j],best=d.pairs[d.optimum],q=d.q,s=d.decision,n=d.schools.length;
+ const hits=q.counts[j.toString(2).padStart(5,'0')]||0;
+ $('name').textContent=label(p);$('score').textContent=p.score+' de '+n;
+ $('fill').style.width=100*p.score/n+'%';
+ $('diff').textContent=(100*p.score/n).toFixed(1)+' % de los registros escolares. '+(best.score===p.score?'Es la mejor cobertura entre las opciones evaluadas.':(best.score-p.score)+' menos que la mejor pareja.');
+ const notes=['La pareja seleccionada apareció '+hits+' veces en '+s.shots+' mediciones. Hubo '+q.valid+' resultados válidos y '+s.invalid+' inválidos.'];
+ if(s.valid_modes.length){
+   notes.push('Mejor cobertura observada en IBM · '+s.best_score+' de '+n+'. Diferencia frente al óptimo · '+s.best_gap+'.');
+   if(s.raw_mode_indices.some(i=>i>=d.pairs.length))notes.push('Entre los códigos más frecuentes hay opciones inválidas.');
+   notes.push(s.valid_modes.length===1?'Pareja válida más frecuente':'Parejas válidas empatadas en frecuencia');
+   for(const m of s.valid_modes)notes.push(label(d.pairs[m.index])+' · '+m.count+' de '+s.shots+' mediciones. Cubre '+m.score+' de '+n+'. Diferencia frente al óptimo · '+m.gap+'.');
+ }else notes.push('Ninguna medición produjo una pareja válida. El mapa muestra la comparación clásica.');
+ $('ibm').replaceChildren(...notes.map(t=>{const el=document.createElement('p');el.textContent=t;return el;}));
+ $('dist').textContent='Pasa el cursor o toca una escuela para ver sus distancias a los dos sitios.';
+ const indices=p.sites.map(id=>d.sites.findIndex(s=>s.id===id));
+ $('points').innerHTML=d.schools.map((s,k)=>'<circle data-k="'+k+'" cx="'+s.xy[0]+'" cy="'+s.xy[1]+'" r="5" stroke="'+(p.covered.includes(s.id)?'#072e30':'#fff')+'" stroke-width="1.5" fill="'+(p.covered.includes(s.id)?'#53e1b0':'#112e39')+'"/>').join('')+d.sites.map(s=>'<g transform="translate('+s.xy.join(' ')+')"><rect x="-15" y="-13" width="30" height="26" rx="6" stroke="#ffcb6b" fill="'+(p.sites.includes(s.id)?'#ffcb6b':'#112e39')+'"/><text text-anchor="middle" y="5" font-size="13" font-weight="700" fill="'+(p.sites.includes(s.id)?'#112e39':'#ffcb6b')+'">'+tr[s.id]+'</text></g>').join('');
+ $('points').querySelectorAll('circle').forEach(el=>el.onpointerenter=el.onclick=()=>{
+ const s=d.schools[+el.dataset.k];$('dist').textContent=s.id+' · '+indices.map(i=>tr[d.sites[i].id]+' '+(s.distances_m[i]==null?'sin ruta':Math.round(s.distances_m[i])+' m')).join(' · ')});
+}
+$('pair').onchange=e=>update(+e.target.value);$('h').onclick=()=>choose(0);$('a').onclick=()=>choose(1);$('best').onclick=()=>update(d.optimum);choose(0);
+</script></html>

@@ -32,6 +32,28 @@ python -m pip install -r cases/qiskit-helsinki/requirements-pilot.txt
 python cases/qiskit-helsinki/run_bell_pilot.py
 ```
 
+The pilot has a 60-second timeout. On Windows, its Qiskit server loads
+SciPy linear algebra and Aer before starting the stdio service. In the
+16 December replay, importing those libraries during the first compiler
+call stalled. Preloading them reproduced the original receipt byte for byte.
+Use `--out` with a new file path to preserve the archived receipt.
+
+For user-defined gate sequences see the [local circuit server](../../docs/local-circuits.md).
+
+With the pilot dependencies in the current environment and the circuit
+server installed in a second environment, run the following from the
+repository root. Replace SERVER_PYTHON with the second interpreter path.
+
+```sh
+python cases/qiskit-helsinki/check_circuit_bridge.py --python SERVER_PYTHON --output bridge.json
+```
+
+This check uses the original Qiskit MCP to prepare and export Bell, GHZ
+and a bit-order example. The SDK compares the unitary up to global phase
+and checks the final measurement map. A deliberately invalid basis must
+be rejected before a valid compilation in each case. The local circuit
+server then has to reproduce the native Aer counts with the same seed.
+
 ## Part 2. Compare a small urban optimization problem
 
 Question: which two of eight explicitly hypothetical public-service sites
@@ -69,4 +91,6 @@ attribution. These are mapped objects and modeled distances.
 A scoped physical-QPU experiment is a later case. Record target, transpilation,
 shots and calibration metadata when available, and compare distributions using
 a criterion fixed before running. The Aer pilot evaluates a simulator path.
-The Helsinki optimization and physical-QPU test are pending.
+The [2026-12-15 walking pilot](WALKING.md) tested a bounded pair-index
+encoding on two cities and physical hardware. The full optimization model
+and independent host reviews remain pending.

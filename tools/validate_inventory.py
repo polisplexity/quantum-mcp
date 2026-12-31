@@ -18,7 +18,7 @@ FIELDS = ("id", "name", "family", "decision", "upstream", "reuse", "build", "tes
 def validate(catalog):
     if catalog["schema_version"] != 1:
         raise ValueError("Unsupported inventory schema")
-    if not catalog["entries"] or catalog["entries"][0]["id"] != catalog["first_entry"]:
+    if not catalog["entries"] or catalog["entries"][0].get("id") != catalog["first_entry"]:
         raise ValueError("The first entry must be the first pilot")
 
     seen = set()
@@ -52,6 +52,9 @@ def render(catalog):
         "The catalog includes deployment targets, connectors, dependencies,",
         "reference tools and workloads. Each entry describes a proposed test.",
         "See the [master record](../MASTER_TEST_RECORD.md) for observed results.",
+        "Verification applies to the recorded cases and execution modes only.",
+        "The [public roadmap](https://github.com/polisplexity/quantum-mcp/issues/1)",
+        "tracks open integrations, independent review and remaining checks.",
         "",
         "Decisions: pilot (first case), evaluate (near-term candidate), alternate",
         "(substitute), dependency (used inside another tool), reference (human",

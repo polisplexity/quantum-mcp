@@ -1,0 +1,3 @@
+*.gph -text
+*.opt.sol -text
+LICENSE.data -text
