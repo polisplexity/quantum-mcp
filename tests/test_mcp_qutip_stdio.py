@@ -69,6 +69,7 @@ class McpStdioQutipTests(unittest.TestCase):
         tools, out = asyncio.run(session_call([("qutip_capabilities", {})]))
         self.assertEqual(tools, {"qutip_capabilities", "qutip_example", "qutip_simulate",
                                  "qutip_relaxation", "qutip_hahn_echo", "qutip_rabi", "qutip_zeno",
+                                 "qutip_leggett_garg",
                                  "qutip_frequency_sweep", "qutip_cavity_exchange", "qutip_cavity_emission",
                                  "qutip_photon_g2", "qutip_photon_counts", "qutip_photon_detector",
                                  "qutip_ramsey_field", "qutip_thermometry", "qutip_tomography", "qutip_helstrom",

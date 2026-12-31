@@ -131,6 +131,7 @@ async def execute(operation, request):
              "pennylane_gradient": "ideal-gradient",
              "qutip_simulate": "local-dynamics", "qutip_relaxation": "local-dynamics",
              "qutip_hahn_echo": "local-dynamics", "qutip_rabi": "local-dynamics", "qutip_zeno": "local-dynamics",
+             "qutip_leggett_garg": "local-dynamics",
              "qutip_frequency_sweep": "local-dynamics",
              "qutip_cavity_exchange": "local-dynamics",
              "qutip_cavity_emission": "local-dynamics",
@@ -289,7 +290,7 @@ async def execute(operation, request):
             metadata = t1_engine.prepare(request)
             t1_engine.require_sdk()
             payload = json.dumps(request, allow_nan=False, separators=(",", ":")).encode("ascii")
-        elif operation in ("qutip_simulate", "qutip_relaxation", "qutip_hahn_echo", "qutip_rabi", "qutip_zeno",
+        elif operation in ("qutip_simulate", "qutip_relaxation", "qutip_hahn_echo", "qutip_rabi", "qutip_zeno", "qutip_leggett_garg",
                            "qutip_frequency_sweep", "qutip_cavity_exchange", "qutip_cavity_emission",
                            "qutip_photon_g2", "qutip_photon_counts", "qutip_photon_detector",
                            "qutip_ramsey_field", "qutip_thermometry", "qutip_tomography", "qutip_helstrom",
@@ -314,6 +315,7 @@ async def execute(operation, request):
                              "qutip_entanglement_memory": qutip_engine.prepare_entanglement_memory,
                              "qutip_noisy_teleportation": qutip_engine.prepare_noisy_teleportation,
                              "qutip_bell_purification": qutip_engine.prepare_bell_purification,
+                             "qutip_leggett_garg": qutip_engine.prepare_leggett_garg,
                              "qutip_zeno": qutip_engine.prepare_zeno,
                              "qutip_rabi": qutip_engine.prepare_rabi,
                              "qutip_frequency_sweep": qutip_engine.prepare_sweep,
@@ -414,7 +416,7 @@ async def execute(operation, request):
         if operation == "t1_fit":
             from .t1_api import check_result
             return check_result(metadata, result)
-        if operation in ("qutip_simulate", "qutip_relaxation", "qutip_hahn_echo", "qutip_rabi", "qutip_zeno",
+        if operation in ("qutip_simulate", "qutip_relaxation", "qutip_hahn_echo", "qutip_rabi", "qutip_zeno", "qutip_leggett_garg",
                          "qutip_frequency_sweep", "qutip_cavity_exchange", "qutip_cavity_emission",
                          "qutip_photon_g2", "qutip_photon_counts", "qutip_photon_detector",
                          "qutip_ramsey_field", "qutip_thermometry", "qutip_tomography", "qutip_helstrom",

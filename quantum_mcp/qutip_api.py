@@ -22,7 +22,8 @@ def qutip_capabilities() -> dict[str, Any]:
         "product": "Polisplexity Quantum MCP", "version": __version__,
         "schema_version": 1, "execution": "local-only", "device": "CPU",
         "operations": ["qutip_capabilities", "qutip_example", "qutip_simulate", "qutip_relaxation",
-                       "qutip_hahn_echo", "qutip_rabi", "qutip_zeno", "qutip_frequency_sweep", "qutip_cavity_exchange",
+                       "qutip_hahn_echo", "qutip_rabi", "qutip_zeno", "qutip_leggett_garg",
+                       "qutip_frequency_sweep", "qutip_cavity_exchange",
                        "qutip_cavity_emission", "qutip_photon_g2", "qutip_photon_counts",
                        "qutip_photon_detector", "qutip_ramsey_field", "qutip_thermometry",
                        "qutip_tomography", "qutip_helstrom", "qutip_bell_witness", "qutip_fluorescence",
@@ -288,6 +289,14 @@ def qutip_capabilities() -> dict[str, Any]:
             "series": ["excited", "ground", "x", "y", "purity", "trace"],
             "example": {"schema_version": 1, "drive_rad_per_us": 2, "half_span_rad_per_us": 8,
                         "duration_us": 1, "times_us": [0, .5, 1]}},
+        "leggett_garg": {
+            "initial_state": "|0>", "pulse": "constant", "zero_drive_allowed": True,
+            "positive_drive_rad_per_us": [qutip_engine.MIN_DRIVE, 10],
+            "detuning_rad_per_us": [-10, 10], "tau_us": [1e-6, 5],
+            "protocol": "measure Z separately at each pair of times 0, tau, 2*tau and in a three-readout control",
+            "series": ["pair_01", "pair_12", "pair_02", "triple_012"],
+            "example": {"schema_version": 1, "drive_rad_per_us": pi/3, "detuning_rad_per_us": 0,
+                        "tau_us": 1}},
         "zeno": {
             "initial_state": "|0>", "pulse": "constant", "zero_drive_allowed": True,
             "positive_drive_rad_per_us": [qutip_engine.MIN_DRIVE, 10],
@@ -1004,6 +1013,56 @@ def qutip_hahn_echo(request: dict[str, Any]) -> dict[str, Any]:
     return runtime.execute_sync("qutip_hahn_echo", request)
 
 
+def qutip_leggett_garg(request: dict[str, Any]) -> dict[str, Any]:
+    """Compare Leggett-Garg correlations from separate measurement pairs with one three-readout control."""
+    return runtime.execute_sync("qutip_leggett_garg", request)
+
+
+def _leggett_garg_reference(meta):
+    """Independent transition model for records in chronological binary order."""
+    frequency, peak, _ = _rabi_parameters(meta)
+    angle = frequency*meta["tau_us"]
+    q = peak*sin(angle/2)**2
+    q2 = peak*sin(angle)**2
+    stay = 1-q
+    last_pair = [stay*stay, stay*q, q*q, q*stay]
+    return {"pair_01": [stay, q, 0., 0.], "pair_12": last_pair,
+            "pair_02": [1-q2, q2, 0., 0.], "triple_012": last_pair + [0.]*4}
+
+
+def _leggett_garg_summary(series, maximum):
+    tol = 1e-12
+    if maximum > tol or any(not 0 <= p <= 1 for row in series.values() for p in row):
+        raise RuntimeError("Invalid readout probabilities")
+    if any(abs(sum(row)-1) > tol for row in series.values()):
+        raise RuntimeError("Readout probabilities do not sum to one")
+
+    def correlation(row):
+        return (row[0]+row[3]) - (row[1]+row[2])
+
+    def marginal(i, j):
+        # Bit positions 2, 1, 0 encode the first, middle and final readouts.
+        pair = [0.]*4
+        for record, p in enumerate(series["triple_012"]):
+            pair[2*((record >> (2-i)) & 1) + ((record >> (2-j)) & 1)] += p
+        return pair
+
+    c01, c12, c02 = (correlation(series[k]) for k in ("pair_01", "pair_12", "pair_02"))
+    t01, t12, t02 = (correlation(marginal(i, j)) for i, j in ((0, 1), (1, 2), (0, 2)))
+    k3, control = c01+c12-c02, t01+t12-t02
+    if abs(c01-t01) > tol or abs(c12-t12) > tol or control > 1+tol or k3 > 1.5+tol:
+        raise RuntimeError("Inconsistent temporal correlations")
+    measured = sum(series["triple_012"][::2])
+    free = sum(series["pair_02"][::2])
+    return {"pair_correlations": {"C01": c01, "C12": c12, "C02": c02}, "k3": k3,
+            "control_correlations": {"C01": t01, "C12": t12, "C02": t02}, "control_k3": control,
+            "joint_record_upper_bound": 1, "exceeds_bound_beyond_tolerance": k3 > 1+tol,
+            "final_zero_with_midpoint": measured, "final_zero_without_midpoint": free,
+            "final_zero_shift": measured-free, "abs_tolerance": tol,
+            "reference_method": "two-state transitions with a coherent two-interval gap",
+            "physical_device": False, "sampling": False}
+
+
 def qutip_zeno(request: dict[str, Any]) -> dict[str, Any]:
     """Compare the final Z outcome, the entire measurement history and an uninterrupted pulse."""
     return runtime.execute_sync("qutip_zeno", request)
@@ -1521,6 +1580,8 @@ def _telegraph_reference(meta):
 
 
 def _reference(metadata):
+    if "tau_us" in metadata:
+        return _leggett_garg_reference(metadata)
     if "measurements" in metadata:
         return _zeno_reference(metadata)
     if "memory_weights" in metadata:
@@ -1743,6 +1804,8 @@ def check_result(metadata, result):
                        physical_device=False, sampling=False)
     elif "waits_us" in metadata:
         checked.update(_double_passage_summary(metadata, result["series"], reference))
+    elif "tau_us" in metadata:
+        checked.update(_leggett_garg_summary(result["series"], maximum))
     elif "measurements" in metadata:
         checked.update(_zeno_summary(result["series"], maximum))
     elif "drive_rad_per_us" in metadata:
@@ -1829,6 +1892,16 @@ def serve():
         own midpoint X pulse. Return signed means and contrast without sampling.
         """
         return await runtime.execute("qutip_hahn_echo", request)
+
+    async def qutip_leggett_garg(request: dict[str, Any]) -> dict[str, Any]:
+        """How does a midpoint readout affect two-time Z correlations?
+
+        Use leggett_garg.example in qutip_capabilities. Compare K3 = C01 +
+        C12 - C02 for three separately measured pairs at 0, tau and 2*tau
+        with the marginals of one triple. Ideal simulations only. The
+        midpoint measurement can alter the final outcome distribution.
+        """
+        return await runtime.execute("qutip_leggett_garg", request)
 
     async def qutip_zeno(request: dict[str, Any]) -> dict[str, Any]:
         """How does measuring a driven qubit change the probability of finding it in |0>?
@@ -2142,7 +2215,7 @@ def serve():
 
     hints = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
     for fn in (qutip_capabilities, qutip_example, qutip_simulate, qutip_relaxation,
-               qutip_hahn_echo, qutip_rabi, qutip_zeno, qutip_frequency_sweep, qutip_cavity_exchange,
+               qutip_hahn_echo, qutip_rabi, qutip_zeno, qutip_leggett_garg, qutip_frequency_sweep, qutip_cavity_exchange,
                qutip_cavity_emission, qutip_photon_g2, qutip_photon_counts, qutip_photon_detector,
                qutip_ramsey_field, qutip_thermometry, qutip_tomography, qutip_helstrom,
                qutip_bell_witness, qutip_fluorescence, qutip_lifetime, qutip_homodyne,

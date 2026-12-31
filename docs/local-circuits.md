@@ -1616,6 +1616,56 @@ with at least 0.000001 µs between samples. This local ensemble model
 assumes a single symmetric fluctuator, instantaneous pulses and no other
 loss. It uses no sampling, device measurements or calibration.
 
+### Does a midpoint measurement change the correlations?
+
+Call `qutip_leggett_garg` on `qutip-serve` with the example from
+`qutip_capabilities` under `leggett_garg.example`.
+
+```json
+{"request":{"schema_version":1,"drive_rad_per_us":1.0471975511965976,"detuning_rad_per_us":0,"tau_us":1}}
+```
+
+Use the inner request object on standard input for
+`python -m quantum_mcp qutip-leggett-garg`. Each run starts in |0⟩ under
+a constant drive. The three times are 0, τ and 2τ. Each pair is measured
+on a fresh preparation. For the 02 pair the qubit evolves coherently for
+2τ. A separate control measures at all three times. It records the middle
+outcome even when we later ignore that bit.
+
+Each list in `series` gives joint probabilities in binary order, from
+00 through 11 or 000 through 111, earliest bit first. Assign Z = +1 to
+zero and −1 to one. The mean product of the two signs is Cij. The
+Leggett-Garg combination K3 is C01 + C12 − C02.
+
+| Schedule | C01 | C12 | C02 | K3 | Final zero at 2τ for the endpoint comparison |
+|---|---:|---:|---:|---:|---:|
+| Separate pairs | 0.5 | 0.5 | −0.5 | 1.5 | 0.25 |
+| Three measurements | 0.5 | 0.5 | 0.25 | 0.75 | 0.625 |
+
+The extra observation raises the final zero probability by 0.375.
+Compare `final_zero_without_midpoint` with the last ground population of
+`qutip_rabi` at times [0, 1, 2] and `final_zero_with_midpoint` with
+`qutip_zeno` for duration 2 µs and two measurements. The initial Z
+measurement leaves the prepared ground state unchanged.
+
+For any single joint distribution over three signs, K3 ≤ 1 because
+each record contributes either 1 or −3. Using separate measurement
+schedules changes which interventions occur. The simulated excess
+illustrates the effect of those interventions. It does not establish
+noninvasive measurement or an experimental violation. The flag
+`exceeds_bound_beyond_tolerance` uses a numerical margin of 1e-12.
+
+The input range is 1e-6 to 5 µs for τ, zero or 1e-9 to 10 rad/µs for
+the drive Ω and −10 to 10 rad/µs for detuning Δ. With ω = hypot(Ω, Δ),
+the transition probability over a gap t is (Ω/ω)² sin²(ωt/2), or zero
+without a drive. The control uses two successive transitions. The
+endpoint pair uses one transition over 2τ. QuTiP 5.3.0 computes exact
+projective branches up to floating-point precision on CPU, without
+reset, feedback, noise, sampling or hardware data.
+
+Run `python -m unittest discover -s tests -p "test_qutip_leggett_garg.py" -v`
+with QuTiP and MCP installed to reproduce the checks.
+
 ### What changes if we measure during the pulse?
 
 Use `qutip_zeno` on `qutip-serve` to model repeated Z measurements on the

@@ -368,6 +368,55 @@ def ramsey_field(request: dict) -> dict:
             "series": series}
 
 
+def prepare_leggett_garg(request: dict) -> dict:
+    """Set the three times and specify exactly which measurements occur in each run."""
+    fields = {"schema_version", "drive_rad_per_us", "detuning_rad_per_us", "tau_us"}
+    if type(request) is not dict or request.keys() != fields:
+        raise ValueError("Expected exactly " + ", ".join(sorted(fields)))
+    dt = request["tau_us"]
+    _bounded(dt, "tau_us", 1e-6, 5)
+    times = [0, dt, 2*dt]
+    pulse = prepare_rabi({k: request[k] for k in fields - {"tau_us"}} | {"times_us": times})
+    return {**request, "input_sha256": digest(request), "initial_state": "|0>",
+            "hamiltonian_over_hbar": pulse["hamiltonian_over_hbar"], "pulse": "constant",
+            "time_unit": "us", "times_us": times, "solver": "unitary propagation and ideal Z projections",
+            "record_order": "binary ascending, earliest readout first", "z_values": [1, -1],
+            "separate_pair_runs": True, "reset": False, "feedback": False,
+            "measurement_duration_us": 0}
+
+
+def leggett_garg(request: dict) -> dict:
+    """Evolve a fresh preparation per schedule and sum unnormalized projective branches."""
+    meta = prepare_leggett_garg(request)
+    installed = require_sdk()
+    import qutip as qt
+
+    projectors = [qt.basis(2, i).proj().to("dense") for i in (0, 1)]
+    h = (meta["drive_rad_per_us"]*qt.sigmax() + meta["detuning_rad_per_us"]*qt.sigmaz())/2
+    propagators = [(-1j*t*h).expm().to("dense") for t in meta["times_us"]]
+
+    def records(schedule):
+        states = [projectors[0]]
+        last = 0
+        for index in schedule:
+            # A gap of two steps evolves coherently, with no hidden midpoint readout.
+            u = propagators[index-last]
+            evolved = [u*rho*u.dag() for rho in states]
+            states = [p*rho*p for rho in evolved for p in projectors]
+            _check_state(sum(states))
+            last = index
+        weights = [_real(rho.tr()) for rho in states]
+        total = fsum(weights)
+        if min(weights) < 0 or abs(total-1) > 1e-12:
+            raise RuntimeError("Invalid sequential measurement weights")
+        return [x/total for x in weights]
+
+    series = {"pair_01": records((0, 1)), "pair_12": records((1, 2)),
+              "pair_02": records((0, 2)), "triple_012": records((0, 1, 2))}
+    return {**meta, "execution_kind": "local-dynamics", "versions": {"qutip": installed},
+            "series": series}
+
+
 def prepare_zeno(request: dict) -> dict:
     """Define N ideal Z readouts, including the pulse endpoint but not preparation."""
     fields = {"schema_version", "drive_rad_per_us", "detuning_rad_per_us", "duration_us", "measurements"}
