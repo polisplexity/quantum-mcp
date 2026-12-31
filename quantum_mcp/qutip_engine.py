@@ -368,6 +368,57 @@ def ramsey_field(request: dict) -> dict:
             "series": series}
 
 
+TRANSFER_SERIES = ("site_1", "site_2", "site_3", "amplitude_1_real",
+                   "amplitude_2_imag", "amplitude_3_real")
+
+
+def prepare_excitation_transfer(request: dict) -> dict:
+    """One localized excitation on a resonant three-site chain with open ends."""
+    fields = {"schema_version", "left_rad_per_us", "right_rad_per_us", "times_us"}
+    if type(request) is not dict or request.keys() != fields:
+        raise ValueError("Expected exactly " + ", ".join(sorted(fields)))
+    circuits._integer(request["schema_version"], "schema_version", 1, 1)
+    for key in ("left_rad_per_us", "right_rad_per_us"):
+        x = request[key]
+        _bounded(x, key, 0, 10)
+        if 0 < x < MIN_COUPLING:
+            raise ValueError(f"Use zero or {key} of at least {MIN_COUPLING}")
+    _validate_grid(request["times_us"], "times_us")
+    left, right = request["left_rad_per_us"], request["right_rad_per_us"]
+    return {**request, "times_us": request["times_us"].copy(), "input_sha256": digest(request),
+            "basis": ["|100>", "|010>", "|001>"], "initial_state": "|100>",
+            "hamiltonian_over_hbar": [[0, left, 0], [left, 0, right], [0, right, 0]],
+            "time_unit": "us", "solver": "unitary propagation in the one-excitation subspace",
+            "intermediate_measurements": False, "loss": False}
+
+
+def excitation_transfer(request: dict) -> dict:
+    """Compute site populations and signed amplitudes in a fixed basis."""
+    meta = prepare_excitation_transfer(request)
+    installed = require_sdk()
+    import qutip as qt
+
+    h = qt.Qobj(meta["hamiltonian_over_hbar"]).to("dense")
+    start = qt.basis(3, 0)
+    series = {key: [] for key in TRANSFER_SERIES}
+    for t in meta["times_us"]:
+        state = (-1j*t*h).expm()*start
+        norm = state.norm()
+        if not abs(norm-1) <= 1e-12:
+            raise RuntimeError("The excitation must remain in the chain")
+        a, b, c = state.full().ravel()/norm
+        # Odd numbers of hops contribute only to the middle site's imaginary part.
+        if max(abs(a.imag), abs(b.real), abs(c.imag)) > 1e-12:
+            raise RuntimeError("Unexpected phase in resonant transport")
+        weights = [float(abs(z)**2) for z in (a, b, c)]
+        total = fsum(weights)
+        row = [p/total for p in weights] + [float(a.real), float(b.imag), float(c.real)]
+        for key, value in zip(TRANSFER_SERIES, row, strict=True):
+            series[key].append(value)
+    return {**meta, "execution_kind": "local-dynamics", "versions": {"qutip": installed},
+            "series": series}
+
+
 def prepare_leggett_garg(request: dict) -> dict:
     """Set the three times and specify exactly which measurements occur in each run."""
     fields = {"schema_version", "drive_rad_per_us", "detuning_rad_per_us", "tau_us"}

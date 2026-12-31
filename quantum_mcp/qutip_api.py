@@ -23,7 +23,7 @@ def qutip_capabilities() -> dict[str, Any]:
         "schema_version": 1, "execution": "local-only", "device": "CPU",
         "operations": ["qutip_capabilities", "qutip_example", "qutip_simulate", "qutip_relaxation",
                        "qutip_hahn_echo", "qutip_rabi", "qutip_zeno", "qutip_leggett_garg",
-                       "qutip_frequency_sweep", "qutip_cavity_exchange",
+                       "qutip_excitation_transfer", "qutip_frequency_sweep", "qutip_cavity_exchange",
                        "qutip_cavity_emission", "qutip_photon_g2", "qutip_photon_counts",
                        "qutip_photon_detector", "qutip_ramsey_field", "qutip_thermometry",
                        "qutip_tomography", "qutip_helstrom", "qutip_bell_witness", "qutip_fluorescence",
@@ -289,6 +289,14 @@ def qutip_capabilities() -> dict[str, Any]:
             "series": ["excited", "ground", "x", "y", "purity", "trace"],
             "example": {"schema_version": 1, "drive_rad_per_us": 2, "half_span_rad_per_us": 8,
                         "duration_us": 1, "times_us": [0, .5, 1]}},
+        "excitation_transfer": {
+            "basis": ["|100>", "|010>", "|001>"], "initial_state": "|100>",
+            "series": list(qutip_engine.TRANSFER_SERIES),
+            "positive_coupling_rad_per_us": [qutip_engine.MIN_COUPLING, 10],
+            "zero_coupling_allowed": True, "time_range_us": [0, 10],
+            "times_us": "2 to 101 points from zero, at least 1e-6 us apart",
+            "example": {"schema_version": 1, "left_rad_per_us": 1, "right_rad_per_us": 1,
+                        "times_us": [0, pi/sqrt(2)/2, pi/sqrt(2), 2*pi/sqrt(2)]}},
         "leggett_garg": {
             "initial_state": "|0>", "pulse": "constant", "zero_drive_allowed": True,
             "positive_drive_rad_per_us": [qutip_engine.MIN_DRIVE, 10],
@@ -1013,6 +1021,48 @@ def qutip_hahn_echo(request: dict[str, Any]) -> dict[str, Any]:
     return runtime.execute_sync("qutip_hahn_echo", request)
 
 
+def qutip_excitation_transfer(request: dict[str, Any]) -> dict[str, Any]:
+    """Find the probability and signed amplitude of reaching the far end of a three-site chain."""
+    return runtime.execute_sync("qutip_excitation_transfer", request)
+
+
+def _transfer_reference(meta):
+    """Diagonalizing the chain gives eigenfrequencies 0 and ±hypot(left, right)."""
+    u, v = meta["left_rad_per_us"], meta["right_rad_per_us"]
+    freq = hypot(u, v)
+    lfrac, rfrac = (u/freq, v/freq) if freq else (0., 0.)
+    rows = []
+    for t in meta["times_us"]:
+        half = 2*sin(freq*t/2)**2
+        a = 1-lfrac*lfrac*half
+        b = -lfrac*sin(freq*t)
+        c = -lfrac*rfrac*half
+        rows.append((a*a, b*b, c*c, a, b, c))
+    return dict(zip(qutip_engine.TRANSFER_SERIES, map(list, zip(*rows)), strict=True))
+
+
+def _transfer_summary(meta, series, maximum):
+    tol = 1e-12
+    if maximum > tol:
+        raise RuntimeError("Transfer differs from the three-mode solution")
+    for key in ("site_1", "site_2", "site_3"):
+        if any(not 0 <= p <= 1 for p in series[key]):
+            raise RuntimeError("Invalid site probability")
+    for a, b, c in zip(series["site_1"], series["site_2"], series["site_3"], strict=True):
+        if abs(a+b+c-1) > tol:
+            raise RuntimeError("Excitation probability is not conserved")
+    u, v = meta["left_rad_per_us"], meta["right_rad_per_us"]
+    # The continuous peak may lie outside the requested grid. A disconnected
+    # endpoint has zero transfer at all times and no distinct first maximum.
+    peak = (2*u*v/(u*u+v*v))**2 if u and v else 0.
+    return {"max_transfer_probability": min(peak, 1.),
+            "first_peak_us": pi/hypot(u, v) if u and v else None,
+            "perfect_transfer_possible": u == v and u > 0,
+            "max_sampled_probability": max(series["site_3"]),
+            "reference_method": "analytic eigenmodes of the resonant three-site chain",
+            "abs_tolerance": tol, "physical_device": False, "sampling": False}
+
+
 def qutip_leggett_garg(request: dict[str, Any]) -> dict[str, Any]:
     """Compare Leggett-Garg correlations from separate measurement pairs with one three-readout control."""
     return runtime.execute_sync("qutip_leggett_garg", request)
@@ -1580,6 +1630,8 @@ def _telegraph_reference(meta):
 
 
 def _reference(metadata):
+    if "left_rad_per_us" in metadata:
+        return _transfer_reference(metadata)
     if "tau_us" in metadata:
         return _leggett_garg_reference(metadata)
     if "measurements" in metadata:
@@ -1804,6 +1856,8 @@ def check_result(metadata, result):
                        physical_device=False, sampling=False)
     elif "waits_us" in metadata:
         checked.update(_double_passage_summary(metadata, result["series"], reference))
+    elif "left_rad_per_us" in metadata:
+        checked.update(_transfer_summary(metadata, result["series"], maximum))
     elif "tau_us" in metadata:
         checked.update(_leggett_garg_summary(result["series"], maximum))
     elif "measurements" in metadata:
@@ -1892,6 +1946,16 @@ def serve():
         own midpoint X pulse. Return signed means and contrast without sampling.
         """
         return await runtime.execute("qutip_hahn_echo", request)
+
+    async def qutip_excitation_transfer(request: dict[str, Any]) -> dict[str, Any]:
+        """Can one excitation cross a resonant chain of three sites?
+
+        Use excitation_transfer.example in qutip_capabilities. Compare the
+        ideal continuous peak with the best sampled arrival probability.
+        Inspect the sign of the end amplitude in the specified basis.
+        This lossless model does not certify arbitrary qubit transfer.
+        """
+        return await runtime.execute("qutip_excitation_transfer", request)
 
     async def qutip_leggett_garg(request: dict[str, Any]) -> dict[str, Any]:
         """How does a midpoint readout affect two-time Z correlations?
@@ -2215,7 +2279,8 @@ def serve():
 
     hints = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
     for fn in (qutip_capabilities, qutip_example, qutip_simulate, qutip_relaxation,
-               qutip_hahn_echo, qutip_rabi, qutip_zeno, qutip_leggett_garg, qutip_frequency_sweep, qutip_cavity_exchange,
+               qutip_hahn_echo, qutip_rabi, qutip_zeno, qutip_leggett_garg,
+               qutip_excitation_transfer, qutip_frequency_sweep, qutip_cavity_exchange,
                qutip_cavity_emission, qutip_photon_g2, qutip_photon_counts, qutip_photon_detector,
                qutip_ramsey_field, qutip_thermometry, qutip_tomography, qutip_helstrom,
                qutip_bell_witness, qutip_fluorescence, qutip_lifetime, qutip_homodyne,

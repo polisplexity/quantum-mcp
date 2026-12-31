@@ -1616,6 +1616,57 @@ with at least 0.000001 µs between samples. This local ensemble model
 assumes a single symmetric fluctuator, instantaneous pulses and no other
 loss. It uses no sampling, device measurements or calibration.
 
+### Can an excitation cross three sites?
+
+Call `qutip_excitation_transfer` on `qutip-serve` with the sample from
+`qutip_capabilities` under `excitation_transfer.example`.
+
+```json
+{"request":{"schema_version":1,"left_rad_per_us":1,"right_rad_per_us":1,"times_us":[0,1.1107207345395915,2.221441469079183,4.442882938158366]}}
+```
+
+For `python -m quantum_mcp qutip-excitation-transfer`, send the inner
+request object on standard input. The chain starts with a single
+excitation on site 1. Two real couplings connect 1 to 2 and 2 to 3.
+There is no direct link from 1 to 3. Equal couplings of 1 rad/µs
+give the first complete transfer at T = π/√2 µs.
+
+| Time | Site 1 | Site 2 | Site 3 | Real amplitude at site 3 |
+|---|---:|---:|---:|---:|
+| 0 | 1 | 0 | 0 | 0 |
+| T/2 | 0.25 | 0.5 | 0.25 | −0.5 |
+| T | 0 | 0 | 1 | −1 |
+| 2T | 1 | 0 | 0 | 0 |
+
+Populations are probabilities. In the stated basis and phase convention,
+the final amplitude at T is −1. An occupation measurement alone cannot
+resolve that sign. A single excitation arriving with certainty does not
+establish faithful transfer of an arbitrary qubit.
+
+For left and right couplings u and v, the only nonzero entries of H/ℏ
+are H12/ℏ = H21/ℏ = u and H23/ℏ = H32/ℏ = v. Put ω = hypot(u, v).
+The site 3 probability is [2uv/(u² + v²)]² sin⁴(ωt/2) for ω > 0.
+If either link is missing, site 3 stays empty and `first_peak_us`
+is null. Otherwise the first peak occurs at π/ω. With u = 1 and
+v = 2 rad/µs the ceiling is 16/25 even with perfect timing.
+
+Compare `max_transfer_probability` over all times with
+`max_sampled_probability` on the supplied grid. With equal links
+and samples only at 0 and T/2, these values are 1 and 0.25.
+`perfect_transfer_possible` checks for equal, positive inputs directly.
+Nearly equal links can give a rounded probability of 1.
+
+Each coupling is zero or between 1e-9 and 10 rad/µs. Supply 2 to 101
+times from 0 to 10 µs starting at zero, spaced by at least 1e-6 µs.
+All inputs are illustrative. QuTiP 5.3.0 propagates the initial ket at
+each time on CPU. The sites are resonant and the model has no loss,
+intermediate measurement, sampling or hardware data. The independent
+eigenmode calculation checks the three probabilities and the nonzero
+amplitude components to absolute tolerance 1e-12.
+
+Run `python -m unittest discover -s tests -p "test_qutip_excitation_transfer.py" -v`
+with QuTiP and MCP installed to reproduce the checks.
+
 ### Does a midpoint measurement change the correlations?
 
 Call `qutip_leggett_garg` on `qutip-serve` with the example from
