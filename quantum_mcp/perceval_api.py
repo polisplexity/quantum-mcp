@@ -56,7 +56,12 @@ def perceval_capabilities() -> dict[str, Any]:
         "operations": ["perceval_capabilities", "perceval_example", "perceval_simulate",
                        "perceval_overlap", "perceval_interferometer", "perceval_visibility",
                        "perceval_phase", "perceval_coherence", "perceval_hbt",
-                       "perceval_heralding", "perceval_heralded_hbt", "perceval_multiplex"],
+                       "perceval_heralding", "perceval_heralded_hbt", "perceval_multiplex",
+                       "perceval_herald_detector"],
+        "herald_detector": {
+            "requires_native_sdk": False, "sampling": False,
+            "pair_order": [0, 1, 2], "weight_range": [0, 1_000_000], "herald_efficiency": [0, 1],
+            "example": {"schema_version": 1, "pair_weights": [7, 2, 1], "herald_efficiency": .5}},
         "multiplex": {
             "requires_native_sdk": False, "sampling": False,
             "source_probability": [0, 1], "stage_transmission": [0, 1],
@@ -409,6 +414,55 @@ def perceval_hbt(request: dict[str, Any]) -> dict[str, Any]:
             "observable": "same-pulse threshold clicks", "background_corrected": False}
 
 
+def perceval_herald_detector(request: dict[str, Any]) -> dict[str, Any]:
+    """Compare two ways to accept a pulse from a source of photon pairs.
+
+    Pass herald_detector.example from perceval_capabilities. Supply relative
+    weights for zero, one and two emitted pairs and a detection efficiency.
+    A threshold detector accepts any click. A number-resolving detector
+    accepts exactly one detected photon. The signal arm is lossless.
+    This is a forward model, not an inference from measured clicks.
+    """
+    keys = {"schema_version", "pair_weights", "herald_efficiency"}
+    if (type(request) is not dict or request.keys() != keys
+            or type(request["schema_version"]) is not int or request["schema_version"] != 1):
+        raise ValueError("Expected schema_version 1, pair_weights and herald_efficiency")
+    weights = request["pair_weights"]
+    if (type(weights) is not list or len(weights) != 3
+            or any(type(w) is not int or not 0 <= w <= 1_000_000 for w in weights)
+            or not sum(weights)):
+        raise ValueError("Supply three integer weights in [0, 1000000] with positive sum")
+    efficiency = request["herald_efficiency"]
+    if type(efficiency) not in (int, float) or not 0 <= efficiency <= 1:
+        raise ValueError("Expected herald_efficiency in [0, 1]")
+
+    eta = Fraction(str(efficiency))
+    # One detected photon may also come from two pairs with one missed herald.
+    one = Fraction(weights[1], sum(weights)) * eta
+    two = Fraction(weights[2], sum(weights))
+    missed_one = two * 2 * eta * (1 - eta)
+    detected_both = two * eta * eta
+
+    def policy(doubles):
+        accepted = one + doubles
+        return {"status": "defined" if accepted else "no_herald",
+                "accepted_per_pulse": float(accepted),
+                "single_per_pulse": float(one), "double_per_pulse": float(doubles),
+                "single_given_accepted": float(one / accepted) if accepted else None,
+                "double_given_accepted": float(doubles / accepted) if accepted else None}
+
+    any_click = one + missed_one + detected_both
+    exactly_one = one + missed_one
+    gain = one / exactly_one - one / any_click if exactly_one else None
+    data = {**request, "pair_weights": list(weights)}
+    return {"request": data, "input_sha256": digest(data), "schema_version": 1,
+            "execution_kind": "local-analytic-herald-detector", "physical_device": False, "sampling": False,
+            "assumptions": "Zero to two pairs, independent herald loss, no dark counts, ideal signal arm",
+            "threshold": policy(missed_one + detected_both), "exactly_one": policy(missed_one),
+            "two_detected_per_pulse": float(detected_both),
+            "single_fraction_gain": float(gain) if gain is not None else None}
+
+
 def perceval_multiplex(request: dict[str, Any]) -> dict[str, Any]:
     """Choose a source count for maximum single-photon delivery per pulse.
 
@@ -717,6 +771,7 @@ def serve():
     hints = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
     for fn in (perceval_capabilities, perceval_example, perceval_simulate, perceval_overlap,
                perceval_interferometer, perceval_visibility, perceval_phase, perceval_coherence,
-               perceval_hbt, perceval_heralding, perceval_heralded_hbt, perceval_multiplex):
+               perceval_hbt, perceval_heralding, perceval_heralded_hbt, perceval_multiplex,
+               perceval_herald_detector):
         server.tool(annotations=hints)(fn)
     server.run(transport="stdio")

@@ -4389,6 +4389,63 @@ visibility. Inferring photon overlap requires additional assumptions. Even
 ideal indistinguishable photons at reflectivity 0.25 give visibility 0.6.
 This analysis runs locally without sampling, hardware or the native SDK.
 
+## Is a click enough to identify a single photon?
+
+Suppose a source emits zero, one or two photon pairs with probabilities
+70%, 20% and 10%. One photon from each pair goes to the herald detector.
+Its partner travels down the signal arm. If the detector sees only half
+of the incoming photons on average, a pulse that produced two pairs can
+look like a single detection.
+
+Call `perceval_herald_detector` on `perceval-serve` with this synthetic
+example. It is also in `herald_detector.example` from
+`perceval_capabilities`. For the CLI, pipe the inner request object to
+`python -m quantum_mcp perceval-herald-detector`.
+
+```json
+{
+  "request": {
+    "schema_version": 1,
+    "pair_weights": [7, 2, 1],
+    "herald_efficiency": 0.5
+  }
+}
+```
+
+| Acceptance rule | Accepted per pulse | Single per pulse | Double per pulse | Single among accepted |
+|---|---:|---:|---:|---:|
+| Any click (`threshold`) | 17.50% | 10.00% | 7.50% | 57.14% |
+| Exactly one detected (`exactly_one`) | 15.00% | 10.00% | 5.00% | 66.67% |
+
+Per 1,000 pulses the stricter rule rejects an expected 25 two-photon
+outputs and keeps the same 100 single-photon outputs. Another 50
+two-photon outputs still pass because one herald photon is missed.
+A number-resolving detector can distinguish two detected photons from
+one. It cannot count a missed photon.
+
+Give three integer weights between 0 and 1,000,000 inclusive in order of
+increasing pair number, with positive sum. They need only be proportional
+to emission probabilities. For efficiency `e` in [0, 1], independently
+applied to each herald photon, two pairs yield one detection with
+probability `2 e (1 - e)` and two with probability `e²`. Both rules
+accept one detection. Only the threshold rule also accepts two.
+
+`single_per_pulse` and `double_per_pulse` count accepted outputs per
+input pulse. Their sum is `accepted_per_pulse`. The two
+`*_given_accepted` fields divide by that acceptance probability.
+`two_detected_per_pulse` gives the loss of accepted pulses under the
+stricter rule. `single_fraction_gain` is its change in the conditional
+single-photon fraction, expressed as a difference of probabilities.
+If a rule never accepts, its status is `no_herald`, its conditional
+fractions are null and the gain is null. With perfect efficiency and
+only two-pair emissions this happens for the stricter rule alone.
+
+The local model assumes a lossless signal arm, no dark counts, no
+emissions above two pairs and identical detection efficiencies under
+both rules. The inputs are assumptions about the source and detector.
+Click totals alone cannot supply the pair weights. This calculation
+does not sample pulses, require the native SDK or access hardware.
+
 ## How many photon sources should feed one output?
 
 In this idealized example, eight sources deliver a photon on 46.07% of

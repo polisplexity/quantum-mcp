@@ -194,7 +194,7 @@ def main():
                perceval_api.perceval_interferometer, perceval_api.perceval_visibility,
                perceval_api.perceval_phase, perceval_api.perceval_coherence, perceval_api.perceval_hbt,
                perceval_api.perceval_heralding, perceval_api.perceval_heralded_hbt,
-               perceval_api.perceval_multiplex,
+               perceval_api.perceval_multiplex, perceval_api.perceval_herald_detector,
                qoblib_api.qoblib_capabilities, qoblib_api.qoblib_example,
                qoblib_api.qoblib_solve, qoblib_api.qoblib_check,
                urban_api.urban_capabilities, urban_api.urban_analyze,
