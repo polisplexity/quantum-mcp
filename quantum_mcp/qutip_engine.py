@@ -3,7 +3,7 @@
 from decimal import Decimal
 from fractions import Fraction
 from importlib.metadata import PackageNotFoundError, version
-from math import atan2, ceil, expm1, floor, fsum, hypot, isfinite, log, log1p, pi, sqrt, tau, ulp
+from math import atan2, ceil, cos, expm1, floor, fsum, hypot, isfinite, log, log1p, pi, sin, sqrt, tau, ulp
 
 from . import circuits
 from .circuit_checks import digest
@@ -364,6 +364,68 @@ def ramsey_field(request: dict) -> dict:
             _check_state(state.proj())
             series["x"].append(_real(qt.expect(x, state)))
             series["y"].append(_real(qt.expect(y, state)))
+    return {**meta, "execution_kind": "local-dynamics", "versions": {"qutip": installed},
+            "series": series}
+
+
+PATH_SERIES = ("site_a", "site_b", "site_c", "site_d", "amplitude_d_real",
+               "amplitude_d_imag", "one_arm_d", "arrival_difference")
+
+
+def prepare_path_interference(request: dict) -> dict:
+    """Compare a resonant diamond with its open A-B-D arm."""
+    fields = {"schema_version", "link_rad_per_us", "phase_rad", "times_us"}
+    if type(request) is not dict or request.keys() != fields:
+        raise ValueError("Expected exactly " + ", ".join(sorted(fields)))
+    circuits._integer(request["schema_version"], "schema_version", 1, 1)
+    _bounded(request["link_rad_per_us"], "link_rad_per_us", MIN_COUPLING, 10)
+    _bounded(request["phase_rad"], "phase_rad", -pi, pi)
+    _validate_grid(request["times_us"], "times_us")
+    return {**request, "times_us": request["times_us"].copy(), "input_sha256": digest(request),
+            "basis": ["A", "B", "C", "D"], "initial_state": "A", "time_unit": "us",
+            "paths": ["A-B-D", "A-C-D"], "control_path": "A-B-D",
+            "phase_convention": "H[D,C]/hbar = g exp(i phase_rad), other forward links real",
+            "solver": "unitary propagation in the one-excitation subspace",
+            "intermediate_measurements": False, "loss": False}
+
+
+def path_interference(request: dict) -> dict:
+    """Evolve the entire loop coherently and a separate single-arm control."""
+    meta = prepare_path_interference(request)
+    installed = require_sdk()
+    import qutip as qt
+
+    g, phi = meta["link_rad_per_us"], meta["phase_rad"]
+    dark = abs(phi) == pi
+    z = -g if dark else g*complex(cos(phi), sin(phi))
+    loop = qt.Qobj([[0, g, g, 0], [g, 0, 0, g],
+                    [g, 0, 0, z.conjugate()], [0, g, z, 0]]).to("dense")
+    arm = qt.Qobj([[0, g, 0], [g, 0, g], [0, g, 0]]).to("dense")
+
+    def evolve(h, start, t):
+        state = (-1j*t*h).expm()*start
+        norm = state.norm()
+        if not abs(norm-1) <= 1e-12:
+            raise RuntimeError("Excitation probability is not conserved")
+        return state.full().ravel()/norm
+
+    start, control = qt.basis(4, 0), qt.basis(3, 0)
+    series = {key: [] for key in PATH_SERIES}
+    for t in meta["times_us"]:
+        a, b, c, d = evolve(loop, start, t)
+        if dark:
+            # Only the exact half-flux case decouples D for every time.
+            if not abs(d) <= 1e-12:
+                raise RuntimeError("Unexpected arrival at the dark site")
+            d = 0j
+        weights = [float(abs(x)**2) for x in (a, b, c, d)]
+        total = fsum(weights)
+        row = [p/total for p in weights]
+        single = [float(abs(x)**2) for x in evolve(arm, control, t)]
+        one = single[-1]/fsum(single)
+        row.extend([float(d.real), float(d.imag), one, row[-1]-one])
+        for key, value in zip(PATH_SERIES, row, strict=True):
+            series[key].append(value)
     return {**meta, "execution_kind": "local-dynamics", "versions": {"qutip": installed},
             "series": series}
 

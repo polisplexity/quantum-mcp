@@ -23,7 +23,7 @@ def qutip_capabilities() -> dict[str, Any]:
         "schema_version": 1, "execution": "local-only", "device": "CPU",
         "operations": ["qutip_capabilities", "qutip_example", "qutip_simulate", "qutip_relaxation",
                        "qutip_hahn_echo", "qutip_rabi", "qutip_zeno", "qutip_leggett_garg",
-                       "qutip_excitation_transfer", "qutip_frequency_sweep", "qutip_cavity_exchange",
+                       "qutip_path_interference", "qutip_excitation_transfer", "qutip_frequency_sweep", "qutip_cavity_exchange",
                        "qutip_cavity_emission", "qutip_photon_g2", "qutip_photon_counts",
                        "qutip_photon_detector", "qutip_ramsey_field", "qutip_thermometry",
                        "qutip_tomography", "qutip_helstrom", "qutip_bell_witness", "qutip_fluorescence",
@@ -289,6 +289,14 @@ def qutip_capabilities() -> dict[str, Any]:
             "series": ["excited", "ground", "x", "y", "purity", "trace"],
             "example": {"schema_version": 1, "drive_rad_per_us": 2, "half_span_rad_per_us": 8,
                         "duration_us": 1, "times_us": [0, .5, 1]}},
+        "path_interference": {
+            "paths": ["A-B-D", "A-C-D"], "control_path": "A-B-D",
+            "series": list(qutip_engine.PATH_SERIES),
+            "link_rad_per_us": [qutip_engine.MIN_COUPLING, 10], "phase_rad": [-pi, pi],
+            "phase_direction": "C to D", "time_range_us": [0, 10],
+            "times_us": "2 to 101 points from zero, at least 1e-6 us apart",
+            "example": {"schema_version": 1, "link_rad_per_us": 1, "phase_rad": pi,
+                        "times_us": [0, pi/4, pi/2, pi/sqrt(2)]}},
         "excitation_transfer": {
             "basis": ["|100>", "|010>", "|001>"], "initial_state": "|100>",
             "series": list(qutip_engine.TRANSFER_SERIES),
@@ -1021,6 +1029,44 @@ def qutip_hahn_echo(request: dict[str, Any]) -> dict[str, Any]:
     return runtime.execute_sync("qutip_hahn_echo", request)
 
 
+def qutip_path_interference(request: dict[str, Any]) -> dict[str, Any]:
+    """Compare two coherent paths to site D with the A-B-D arm alone."""
+    return runtime.execute_sync("qutip_path_interference", request)
+
+
+def _path_reference(meta):
+    # H squared on (A,D) has eigenvalues 4g² cos²(phi/4) and 4g² sin²(phi/4).
+    # Factor the difference of cosines to retain contrast near a dark phase.
+    phi = meta["phase_rad"]
+    delta = (pi-abs(phi))/4
+    rows = []
+    for t in meta["times_us"]:
+        x = meta["link_rad_per_us"]*t
+        fast, slow = 2*x*cos(phi/4), 2*x*sin(phi/4)
+        a = (cos(fast)+cos(slow))/2
+        middle = (sin(fast)**2+sin(slow)**2)/4
+        d = -sin(sqrt(2)*x*cos(delta))*sin(sqrt(2)*x*sin(delta))
+        one = sin(x/sqrt(2))**4
+        rows.append((a*a, middle, middle, d*d, d*cos(phi/2), d*sin(phi/2), one, d*d-one))
+    return dict(zip(qutip_engine.PATH_SERIES, map(list, zip(*rows)), strict=True))
+
+
+def _path_summary(meta, series, maximum):
+    tol = 1e-12
+    if maximum > tol:
+        raise RuntimeError("Interference differs from the two-mode solution")
+    dark = abs(meta["phase_rad"]) == pi
+    for a, b, c, d, re, im, one, diff in zip(*(series[k] for k in qutip_engine.PATH_SERIES), strict=True):
+        if not all(0 <= p <= 1 for p in (a, b, c, d, one)) or abs(a+b+c+d-1) > tol:
+            raise RuntimeError("Invalid site probabilities")
+        if abs(re*re+im*im-d) > tol or abs(d-one-diff) > tol or (dark and (d or re or im)):
+            raise RuntimeError("Inconsistent arrival at D")
+    return {"dark_for_all_times": dark, "max_sampled_probability": max(series["site_d"]),
+            "one_arm_first_peak_us": pi/(sqrt(2)*meta["link_rad_per_us"]),
+            "reference_method": "analytic modes of the squared diamond Hamiltonian and open chain",
+            "abs_tolerance": tol, "physical_device": False, "sampling": False}
+
+
 def qutip_excitation_transfer(request: dict[str, Any]) -> dict[str, Any]:
     """Find the probability and signed amplitude of reaching the far end of a three-site chain."""
     return runtime.execute_sync("qutip_excitation_transfer", request)
@@ -1630,6 +1676,8 @@ def _telegraph_reference(meta):
 
 
 def _reference(metadata):
+    if "phase_rad" in metadata:
+        return _path_reference(metadata)
     if "left_rad_per_us" in metadata:
         return _transfer_reference(metadata)
     if "tau_us" in metadata:
@@ -1856,6 +1904,8 @@ def check_result(metadata, result):
                        physical_device=False, sampling=False)
     elif "waits_us" in metadata:
         checked.update(_double_passage_summary(metadata, result["series"], reference))
+    elif "phase_rad" in metadata:
+        checked.update(_path_summary(metadata, result["series"], maximum))
     elif "left_rad_per_us" in metadata:
         checked.update(_transfer_summary(metadata, result["series"], maximum))
     elif "tau_us" in metadata:
@@ -1946,6 +1996,16 @@ def serve():
         own midpoint X pulse. Return signed means and contrast without sampling.
         """
         return await runtime.execute("qutip_hahn_echo", request)
+
+    async def qutip_path_interference(request: dict[str, Any]) -> dict[str, Any]:
+        """Can opening a second path block an excitation from reaching D?
+
+        Start with path_interference.example in qutip_capabilities. Change
+        phase_rad from pi to zero to restore transfer. Compare site_d with
+        one_arm_d at the same times. The C to D link carries the phase.
+        Synthetic local dynamics with no loss or intermediate measurement.
+        """
+        return await runtime.execute("qutip_path_interference", request)
 
     async def qutip_excitation_transfer(request: dict[str, Any]) -> dict[str, Any]:
         """Can one excitation cross a resonant chain of three sites?
@@ -2280,7 +2340,7 @@ def serve():
     hints = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
     for fn in (qutip_capabilities, qutip_example, qutip_simulate, qutip_relaxation,
                qutip_hahn_echo, qutip_rabi, qutip_zeno, qutip_leggett_garg,
-               qutip_excitation_transfer, qutip_frequency_sweep, qutip_cavity_exchange,
+               qutip_path_interference, qutip_excitation_transfer, qutip_frequency_sweep, qutip_cavity_exchange,
                qutip_cavity_emission, qutip_photon_g2, qutip_photon_counts, qutip_photon_detector,
                qutip_ramsey_field, qutip_thermometry, qutip_tomography, qutip_helstrom,
                qutip_bell_witness, qutip_fluorescence, qutip_lifetime, qutip_homodyne,

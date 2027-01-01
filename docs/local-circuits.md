@@ -1616,6 +1616,55 @@ with at least 0.000001 µs between samples. This local ensemble model
 assumes a single symmetric fluctuator, instantaneous pulses and no other
 loss. It uses no sampling, device measurements or calibration.
 
+### Can a second path block transfer?
+
+Start with one excitation on site A. The two paths A–B–D and A–C–D
+share the same endpoints. Run `qutip_path_interference` on `qutip-serve`
+with `path_interference.example` from `qutip_capabilities`.
+
+```json
+{"request":{"schema_version":1,"link_rad_per_us":1,"phase_rad":3.141592653589793,"times_us":[0,0.7853981633974483,1.5707963267948966,2.221441469079183]}}
+```
+
+For `python -m quantum_mcp qutip-path-interference`, send the inner
+request object on standard input. Repeat with `phase_rad` set to zero.
+
+| Network at g = 1 rad/µs | Observation |
+|---|---|
+| A–B–D only | The first complete arrival at D occurs at π/√2 µs. |
+| Both paths, phase π | D stays empty, even at π/√2 µs. |
+| Both paths, phase 0 | All sites have probability 1/4 at π/4 µs. At π/2 µs the excitation is at D with certainty. |
+
+The simulator evolves both paths together. At phase π, A couples only
+to the symmetric combination of B and C, while D couples only to their
+antisymmetric combination. The two sectors cannot exchange an excitation.
+Removing C breaks that cancellation. Each request also evolves A–B–D
+alone with unchanged couplings. Compare `site_d` and `one_arm_d` at
+the same time. Their difference, in that order, is `arrival_difference`.
+
+The four sites are resonant. In H/ℏ the matrix element in row D,
+column C is g exp(iφ), and its reverse is the complex conjugate.
+Each other link has value g in both directions. All remaining entries
+are zero. The signed D amplitude uses this phase convention. Reversing
+φ conjugates the amplitude and preserves the occupation probabilities.
+With x = gt, the D amplitude is
+
+```text
+exp(iφ/2) [cos(2x cos(φ/4)) − cos(2x sin(φ/4))] / 2
+```
+
+The one-arm probability is sin⁴(x/√2). QuTiP evolves each network
+by matrix exponentiation. An independent mode calculation checks
+each sample within absolute tolerance 10⁻¹². Values near zero have
+limited relative precision. Only φ = ±π sets `dark_for_all_times`.
+A small or zero `max_sampled_probability` can also reflect the choice
+of times. The analytic `one_arm_first_peak_us` may lie outside the grid.
+
+Use 10⁻⁹ ≤ g ≤ 10 rad/µs and −π ≤ φ ≤ π radians. Supply 2 to 101 times
+from zero through at most 10 µs, at least 10⁻⁶ µs apart. These are ideal
+single-excitation simulations without loss, intermediate measurements
+or hardware calibration. They do not establish arbitrary qubit fidelity.
+
 ### Can an excitation cross three sites?
 
 Call `qutip_excitation_transfer` on `qutip-serve` with the sample from
