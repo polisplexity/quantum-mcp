@@ -23,7 +23,8 @@ def qutip_capabilities() -> dict[str, Any]:
         "schema_version": 1, "execution": "local-only", "device": "CPU",
         "operations": ["qutip_capabilities", "qutip_example", "qutip_simulate", "qutip_relaxation",
                        "qutip_hahn_echo", "qutip_rabi", "qutip_zeno", "qutip_leggett_garg",
-                       "qutip_path_interference", "qutip_excitation_transfer", "qutip_frequency_sweep", "qutip_cavity_exchange",
+                       "qutip_path_interference", "qutip_excitation_transfer", "qutip_qubit_transfer",
+                       "qutip_frequency_sweep", "qutip_cavity_exchange",
                        "qutip_cavity_emission", "qutip_photon_g2", "qutip_photon_counts",
                        "qutip_photon_detector", "qutip_ramsey_field", "qutip_thermometry",
                        "qutip_tomography", "qutip_helstrom", "qutip_bell_witness", "qutip_fluorescence",
@@ -297,6 +298,14 @@ def qutip_capabilities() -> dict[str, Any]:
             "times_us": "2 to 101 points from zero, at least 1e-6 us apart",
             "example": {"schema_version": 1, "link_rad_per_us": 1, "phase_rad": pi,
                         "times_us": [0, pi/4, pi/2, pi/sqrt(2)]}},
+        "qubit_transfer": {
+            "input_order": list(qutip_engine.PAULI_INPUTS), "receiver_correction": "Z",
+            "series": list(qutip_engine.QUBIT_TRANSFER_SERIES),
+            "positive_coupling_rad_per_us": [qutip_engine.MIN_COUPLING, 10],
+            "zero_coupling_allowed": True, "time_range_us": [0, 10],
+            "times_us": "2 to 101 points from zero, at least 1e-6 us apart",
+            "example": {"schema_version": 1, "left_rad_per_us": 1, "right_rad_per_us": 1,
+                        "times_us": [0, pi/sqrt(2)/2, pi/sqrt(2), 2*pi/sqrt(2)]}},
         "excitation_transfer": {
             "basis": ["|100>", "|010>", "|001>"], "initial_state": "|100>",
             "series": list(qutip_engine.TRANSFER_SERIES),
@@ -1109,6 +1118,45 @@ def _transfer_summary(meta, series, maximum):
             "abs_tolerance": tol, "physical_device": False, "sampling": False}
 
 
+def qutip_qubit_transfer(request: dict[str, Any]) -> dict[str, Any]:
+    """Compare six input fidelities before and after a Z correction at site 3."""
+    return runtime.execute_sync("qutip_qubit_transfer", request)
+
+
+def _qubit_transfer_reference(meta):
+    # For signed amplitude c, the receiver has population c² rho11
+    # and coherence c rho01. A local Z reverses only the second factor.
+    amplitude = _transfer_reference(meta)["amplitude_3_real"]
+    series = {"coherence_factor": amplitude}
+    for label, sign in (("raw", 1), ("corrected", -1)):
+        for name in meta["input_order"]:
+            if name == "Z+":
+                values = [1.]*len(amplitude)
+            elif name == "Z-":
+                values = [c*c for c in amplitude]
+            else:
+                values = [(1+sign*c)/2 for c in amplitude]
+            series[label+"_"+name] = values
+        series["mean_"+label] = [(3+c*c+2*sign*c)/6 for c in amplitude]
+    return series
+
+
+def _qubit_transfer_summary(series, maximum):
+    tol = 1e-12
+    if maximum > tol:
+        raise RuntimeError("Receiver differs from the analytic transfer channel")
+    if any(not 0 <= x <= 1 for k, values in series.items() if k != "coherence_factor" for x in values):
+        raise RuntimeError("Fidelity outside the unit interval")
+    for i, c in enumerate(series["coherence_factor"]):
+        if abs(c*c-series["raw_Z-"][i]) > tol or abs(c-series["raw_X+"][i]*2+1) > tol:
+            raise RuntimeError("Inconsistent receiver coherence")
+        if series["mean_corrected"][i]+tol < series["mean_raw"][i]:
+            raise RuntimeError("Unexpected phase for nonnegative resonant links")
+    return {"max_sampled_corrected_fidelity": max(series["mean_corrected"]),
+            "reference_method": "analytic transfer channel from the signed three-site amplitude",
+            "abs_tolerance": tol, "physical_device": False, "sampling": False}
+
+
 def qutip_leggett_garg(request: dict[str, Any]) -> dict[str, Any]:
     """Compare Leggett-Garg correlations from separate measurement pairs with one three-readout control."""
     return runtime.execute_sync("qutip_leggett_garg", request)
@@ -1678,6 +1726,8 @@ def _telegraph_reference(meta):
 def _reference(metadata):
     if "phase_rad" in metadata:
         return _path_reference(metadata)
+    if "receiver_correction" in metadata:
+        return _qubit_transfer_reference(metadata)
     if "left_rad_per_us" in metadata:
         return _transfer_reference(metadata)
     if "tau_us" in metadata:
@@ -1906,6 +1956,8 @@ def check_result(metadata, result):
         checked.update(_double_passage_summary(metadata, result["series"], reference))
     elif "phase_rad" in metadata:
         checked.update(_path_summary(metadata, result["series"], maximum))
+    elif "receiver_correction" in metadata:
+        checked.update(_qubit_transfer_summary(result["series"], maximum))
     elif "left_rad_per_us" in metadata:
         checked.update(_transfer_summary(metadata, result["series"], maximum))
     elif "tau_us" in metadata:
@@ -2006,6 +2058,16 @@ def serve():
         Synthetic local dynamics with no loss or intermediate measurement.
         """
         return await runtime.execute("qutip_path_interference", request)
+
+    async def qutip_qubit_transfer(request: dict[str, Any]) -> dict[str, Any]:
+        """Does a three-site chain preserve a qubit, including its phase?
+
+        Use qubit_transfer.example in qutip_capabilities. Compare mean_raw
+        with mean_corrected and the six individual Pauli input fidelities.
+        Z on site 3 restores the phase but cannot recover missing population.
+        Assumes ideal resonant exchange and a stationary vacuum.
+        """
+        return await runtime.execute("qutip_qubit_transfer", request)
 
     async def qutip_excitation_transfer(request: dict[str, Any]) -> dict[str, Any]:
         """Can one excitation cross a resonant chain of three sites?
@@ -2340,7 +2402,8 @@ def serve():
     hints = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
     for fn in (qutip_capabilities, qutip_example, qutip_simulate, qutip_relaxation,
                qutip_hahn_echo, qutip_rabi, qutip_zeno, qutip_leggett_garg,
-               qutip_path_interference, qutip_excitation_transfer, qutip_frequency_sweep, qutip_cavity_exchange,
+               qutip_path_interference, qutip_excitation_transfer, qutip_qubit_transfer,
+               qutip_frequency_sweep, qutip_cavity_exchange,
                qutip_cavity_emission, qutip_photon_g2, qutip_photon_counts, qutip_photon_detector,
                qutip_ramsey_field, qutip_thermometry, qutip_tomography, qutip_helstrom,
                qutip_bell_witness, qutip_fluorescence, qutip_lifetime, qutip_homodyne,

@@ -430,6 +430,11 @@ def path_interference(request: dict) -> dict:
             "series": series}
 
 
+PAULI_INPUTS = ("X+", "X-", "Y+", "Y-", "Z+", "Z-")
+QUBIT_TRANSFER_SERIES = ("coherence_factor", "mean_raw", "mean_corrected",
+                         *(label+"_"+name for label in ("raw", "corrected") for name in PAULI_INPUTS))
+
+
 TRANSFER_SERIES = ("site_1", "site_2", "site_3", "amplitude_1_real",
                    "amplitude_2_imag", "amplitude_3_real")
 
@@ -477,6 +482,60 @@ def excitation_transfer(request: dict) -> dict:
         row = [p/total for p in weights] + [float(a.real), float(b.imag), float(c.real)]
         for key, value in zip(TRANSFER_SERIES, row, strict=True):
             series[key].append(value)
+    return {**meta, "execution_kind": "local-dynamics", "versions": {"qutip": installed},
+            "series": series}
+
+
+def prepare_qubit_transfer(request: dict) -> dict:
+    """Use the same links and time grid as the single-excitation experiment."""
+    chain = prepare_excitation_transfer(request)
+    return {**chain, "basis": ["|000>", *chain["basis"]],
+            "initial_state": "alpha |000> + beta |100>", "input_order": list(PAULI_INPUTS),
+            "hamiltonian_over_hbar": [[0]*4, *[[0, *row] for row in chain["hamiltonian_over_hbar"]]],
+            "solver": "unitary exchange on three qubits, trace out sites 1 and 2",
+            "receiver_site": 3, "receiver_correction": "Z", "vacuum_phase_rad": 0,
+            "fidelity": "overlap of the receiver density matrix with the input projector"}
+
+
+def _pauli_probes(qt):
+    identity = qt.qeye(2)
+    return [(identity + sign*axis)/2 for axis in (qt.sigmax(), qt.sigmay(), qt.sigmaz())
+            for sign in (1, -1)]
+
+
+def qubit_transfer(request: dict) -> dict:
+    """Evolve each sender preparation with the other two qubits in the ground state."""
+    meta = prepare_qubit_transfer(request)
+    installed = require_sdk()
+    import qutip as qt
+
+    identity, z = qt.qeye(2), qt.sigmaz()
+    # (XX + YY)/2 exchanges |01> and |10> and annihilates the vacuum.
+    exchange = sum(qt.tensor(op, op) for op in (qt.sigmax(), qt.sigmay()))/2
+    h = (meta["left_rad_per_us"]*qt.tensor(exchange, identity)
+         + meta["right_rad_per_us"]*qt.tensor(identity, exchange)).to("dense")
+    ground = qt.basis(2, 0).proj()
+    probes = dict(zip(PAULI_INPUTS, _pauli_probes(qt), strict=True))
+    starts = {name: qt.tensor(p, ground, ground).to("dense") for name, p in probes.items()}
+    series = {key: [] for key in QUBIT_TRANSFER_SERIES}
+    for t in meta["times_us"]:
+        u = (-1j*t*h).expm()
+        for name, probe in probes.items():
+            rho = (u*starts[name]*u.dag()).ptrace(2)
+            trace = _check_state(rho)
+            if abs(trace-1) > 1e-12:
+                raise RuntimeError("Unnormalized receiver state")
+            rho = rho/trace
+            if name == "X+":
+                series["coherence_factor"].append(_real(qt.expect(qt.sigmax(), rho)))
+            for label, state in (("raw", rho), ("corrected", z*rho*z)):
+                score = _real(qt.expect(probe, state))
+                if not -1e-12 <= score <= 1+1e-12:
+                    raise RuntimeError("Invalid state fidelity")
+                series[label+"_"+name].append(min(1., max(0., score)))
+        for label in ("raw", "corrected"):
+            scores = (series[label+"_"+name][-1] for name in probes)
+            series["mean_"+label].append(fsum(scores)/len(probes))
     return {**meta, "execution_kind": "local-dynamics", "versions": {"qutip": installed},
             "series": series}
 
@@ -1703,7 +1762,7 @@ def entanglement_memory(request: dict) -> dict:
             "series": series}
 
 
-TELEPORT_INPUTS = ("X+", "X-", "Y+", "Y-", "Z+", "Z-")
+TELEPORT_INPUTS = PAULI_INPUTS
 
 
 def prepare_noisy_teleportation(request: dict) -> dict:
@@ -1728,8 +1787,8 @@ def noisy_teleportation(request: dict) -> dict:
     weights = meta["resource_weights"]
     resource = sum(w * p for w, p in zip(weights, bell, strict=True)) / sum(weights)
     _check_state(resource, dimension=4)
-    identity, x, y, z = qt.qeye(2), qt.sigmax(), qt.sigmay(), qt.sigmaz()
-    probes = [(identity + sign * axis) / 2 for axis in (x, y, z) for sign in (1, -1)]
+    identity, x, z = qt.qeye(2), qt.sigmax(), qt.sigmaz()
+    probes = _pauli_probes(qt)
     series = {}
     for name, probe in zip(TELEPORT_INPUTS, probes, strict=True):
         state = qt.tensor(probe, resource)

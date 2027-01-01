@@ -1716,6 +1716,56 @@ amplitude components to absolute tolerance 1e-12.
 Run `python -m unittest discover -s tests -p "test_qutip_excitation_transfer.py" -v`
 with QuTiP and MCP installed to reproduce the checks.
 
+### Does the receiver preserve a qubit?
+
+An excitation arrives with certainty at T = π/√2 µs in the equal-link
+example above. Its amplitude is −1 relative to the stationary vacuum.
+That sign exchanges X+ with X− and Y+ with Y−. A Z operation on the
+receiver reverses the phase while leaving the measured population alone.
+
+Call `qutip_qubit_transfer` on `qutip-serve` with `qubit_transfer.example`
+from `qutip_capabilities`. For `python -m quantum_mcp qutip-qubit-transfer`,
+send the inner request object on standard input.
+
+```json
+{"request":{"schema_version":1,"left_rad_per_us":1,"right_rad_per_us":1,"times_us":[0,1.1107207345395915,2.221441469079183,4.442882938158366]}}
+```
+
+Each time starts a fresh simulation. Encode α|0⟩ + β|1⟩ on the sender
+with sites 2 and 3 in |0⟩. QuTiP evolves the three qubits and traces
+out the first two. Fidelity is the probability of projecting the
+receiver onto the input state. Compare `series.raw_X+` with
+`series.corrected_X+`, and repeat for X−, Y± and Z± using ASCII signs.
+Z+ denotes |0⟩ and Z− denotes |1⟩. The two means weight all six equally.
+
+| Time | Z+ fidelity | Z− fidelity | Each X or Y fidelity before → after Z | `mean_raw` | `mean_corrected` |
+|---|---:|---:|---:|---:|---:|
+| 0 | 1 | 0 | 1/2 → 1/2 | 1/2 | 1/2 |
+| T/2 | 1 | 1/4 | 1/4 → 3/4 | 3/8 | 17/24 |
+| T | 1 | 1 | 0 → 1 | 1/3 | 1 |
+| 2T | 1 | 0 | 1/2 → 1/2 | 1/2 | 1/2 |
+
+The signed arrival amplitude c from the three-site solution multiplies
+the input coherence. The excited population is multiplied by c².
+The simulator measures `coherence_factor` as the receiver's X expectation
+for X+. The reference mean is (3 + c² + 2c)/6 before correction and
+(3 + c² − 2c)/6 after correction. `max_sampled_corrected_fidelity`
+uses only the requested times. The absolute tolerance is 10⁻¹².
+
+Try links of 1 and 2 rad/µs at π/√5 µs. The Z− fidelity remains 16/25
+after the correction, and the mean rises from 17/50 to 131/150.
+With a missing link the receiver stays in |0⟩ and both means are 1/2.
+
+Use zero or 10⁻⁹ to 10 rad/µs per link and 2 to 101 times starting
+at zero, at least 10⁻⁶ µs apart, ending by 10 µs. Each link contributes
+its coupling times (XX + YY)/2 to H/ℏ. The reported basis and matrix
+cover the occupied subspace, including the vacuum. This illustrative
+CPU simulation assumes resonant, lossless transfer and an ideal final
+gate. It uses no shared pair, intermediate readout or hardware data.
+
+Run `python -m unittest discover -s tests -p "test_qutip_qubit_transfer.py" -v`
+with QuTiP 5.3.0 and MCP to repeat the checks.
+
 ### Does a midpoint measurement change the correlations?
 
 Call `qutip_leggett_garg` on `qutip-serve` with the example from

@@ -40,7 +40,7 @@ def main(operation):
     if len(raw) > api.MAX_BYTES or operation not in (
             "solve", "compare", "tket_compile", "mqt_generate", "pennylane_gradient",
             "qutip_simulate", "qutip_relaxation", "qutip_hahn_echo", "qutip_rabi", "qutip_zeno", "qutip_leggett_garg", "qutip_frequency_sweep",
-            "qutip_path_interference", "qutip_excitation_transfer", "qutip_cavity_exchange", "qutip_cavity_emission", "qutip_photon_g2", "qutip_photon_counts",
+            "qutip_path_interference", "qutip_excitation_transfer", "qutip_qubit_transfer", "qutip_cavity_exchange", "qutip_cavity_emission", "qutip_photon_g2", "qutip_photon_counts",
             "qutip_photon_detector", "qutip_ramsey_field", "qutip_thermometry",
             "qutip_tomography", "qutip_helstrom",
             "qutip_bell_witness",
@@ -294,6 +294,10 @@ def main(operation):
         sys.addaudithook(runtime.worker_offline)
         from .qutip_engine import path_interference
         result = path_interference(json.loads(raw))
+    elif operation == "qutip_qubit_transfer":
+        sys.addaudithook(runtime.worker_offline)
+        from .qutip_engine import qubit_transfer
+        result = qubit_transfer(json.loads(raw))
     elif operation == "qutip_excitation_transfer":
         sys.addaudithook(runtime.worker_offline)
         from .qutip_engine import excitation_transfer
