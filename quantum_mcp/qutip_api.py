@@ -24,7 +24,7 @@ def qutip_capabilities() -> dict[str, Any]:
         "operations": ["qutip_capabilities", "qutip_example", "qutip_simulate", "qutip_relaxation",
                        "qutip_hahn_echo", "qutip_rabi", "qutip_zeno", "qutip_leggett_garg",
                        "qutip_path_interference", "qutip_excitation_transfer", "qutip_qubit_transfer",
-                       "qutip_adiabatic_passage",
+                       "qutip_adiabatic_passage", "qutip_lossy_passage",
                        "qutip_frequency_sweep", "qutip_cavity_exchange",
                        "qutip_cavity_emission", "qutip_photon_g2", "qutip_photon_counts",
                        "qutip_photon_detector", "qutip_ramsey_field", "qutip_thermometry",
@@ -299,6 +299,17 @@ def qutip_capabilities() -> dict[str, Any]:
             "times_us": "2 to 101 points from zero, at least 1e-6 us apart",
             "example": {"schema_version": 1, "link_rad_per_us": 1, "phase_rad": pi,
                         "times_us": [0, pi/4, pi/2, pi/sqrt(2)]}},
+        "lossy_passage": {
+            "series": list(qutip_engine.LOSSY_PASSAGE_SERIES),
+            "orders": list(qutip_engine.PASSAGE_ORDERS),
+            "summary_per_order": ["final_arrival", "final_loss", "final_on_sites_1_and_2",
+                                  "ideal_final_arrival"],
+            "positive_peak_rad_per_us": [qutip_engine.MIN_COUPLING, 10], "zero_peak_allowed": True,
+            "positive_middle_decay_per_us": [qutip_engine.MIN_DECAY, 5], "zero_decay_allowed": True,
+            "duration_us": [1e-6, 10],
+            "times_us": "2 to 101 points from zero to duration_us inclusive, at least 1e-6 us apart",
+            "example": {"schema_version": 1, "peak_rad_per_us": 2, "duration_us": 8,
+                        "middle_decay_per_us": 0.5, "times_us": [0, 2, 4, 6, 8]}},
         "adiabatic_passage": {
             "series": list(qutip_engine.PASSAGE_SERIES),
             "orders": list(qutip_engine.PASSAGE_ORDERS),
@@ -1128,6 +1139,74 @@ def _transfer_summary(meta, series, maximum):
             "abs_tolerance": tol, "physical_device": False, "sampling": False}
 
 
+def qutip_lossy_passage(request: dict[str, Any]) -> dict[str, Any]:
+    """Calculate arrival and cumulative loss for two exchange pulse orders."""
+    return runtime.execute_sync("qutip_lossy_passage", request)
+
+
+def _passage_propagator(x, k, damping):
+    """Exponential of the constant generator on dark, bright and middle modes."""
+    # Bound the scaled infinity norm by 1/2 before a 16th-order Taylor expansion.
+    a = pi/2
+    steps = max(0, ceil(log2(2*max(a+k, k+damping))))
+    dt = x/2**steps
+    matrix = ((0., -a*dt, 0.), (a*dt, 0., -k*dt), (0., k*dt, -damping*dt))
+    identity = ((1., 0., 0.), (0., 1., 0.), (0., 0., 1.))
+
+    def multiply(left, right):
+        return [[sum(u*v for u, v in zip(row, col)) for col in zip(*right)] for row in left]
+
+    prop = identity
+    for n in range(16, 0, -1):
+        product = multiply(matrix, prop)
+        prop = [[i+p/n for i, p in zip(unit, row)] for unit, row in zip(identity, product)]
+    for _ in range(steps):
+        prop = multiply(prop, prop)
+    return prop
+
+
+def _lossy_passage_reference(meta):
+    """Unnormalized amplitudes in the single-excitation sector, with no return from vacuum."""
+    duration = meta["duration_us"]
+    k = meta["peak_rad_per_us"]*duration
+    damping = meta["middle_decay_per_us"]*duration/2
+    if not damping or not k:
+        return {**_passage_reference(meta),
+                **{order+"_lost": [0.]*len(meta["times_us"]) for order in qutip_engine.PASSAGE_ORDERS}}
+    series = {name: [] for name in qutip_engine.LOSSY_PASSAGE_SERIES}
+    for t in meta["times_us"]:
+        x = t/duration
+        c, s = cos(pi*x/2), sin(pi*x/2)
+        dark, bright, middle = _passage_propagator(x, k, damping)
+        # The reverse sweep starts bright. Negating its dark coordinate
+        # conjugates the reversed generator back to the forward one.
+        for j, order in enumerate(qutip_engine.PASSAGE_ORDERS):
+            u, v = (c, s) if j == 0 else (s, c)
+            d, b = (dark[j] if j == 0 else -dark[j]), bright[j]
+            weights = [(d*u+b*v)**2, middle[j]**2, (b*u-d*v)**2]
+            for site, p in enumerate(weights, 1):
+                series[f"{order}_{site}"].append(min(1., p))
+            series[order+"_lost"].append(max(0., 1-sum(weights)))
+    return series
+
+
+def _lossy_passage_summary(meta, series):
+    ideal = _passage_reference(meta)
+    summary = {"physical_device": False, "sampling": False,
+               "reference_method": "single-excitation propagator in the rotating basis"}
+    for order in qutip_engine.PASSAGE_ORDERS:
+        first, middle, last, lost = (series[f"{order}_{k}"] for k in (1, 2, 3, "lost"))
+        for row in zip(first, middle, last, lost, strict=True):
+            if min(row) < 0 or max(row) > 1 or abs(sum(row)-1) > TOLERANCE:
+                raise RuntimeError("Invalid lossy pulse populations")
+        if lost[0] != 0 or any(q < p for p, q in zip(lost, lost[1:])):
+            raise RuntimeError("Vacuum population must start at zero and never decrease")
+        summary[order] = {"final_arrival": last[-1], "final_loss": lost[-1],
+                          "final_on_sites_1_and_2": first[-1]+middle[-1],
+                          "ideal_final_arrival": ideal[order+"_3"][-1]}
+    return summary
+
+
 def qutip_adiabatic_passage(request: dict[str, Any]) -> dict[str, Any]:
     """Compare arrival and transient middle-site occupation for two pulse orders."""
     return runtime.execute_sync("qutip_adiabatic_passage", request)
@@ -1784,6 +1863,8 @@ def _telegraph_reference(meta):
 
 
 def _reference(metadata):
+    if "middle_decay_per_us" in metadata:
+        return _lossy_passage_reference(metadata)
     if "peak_rad_per_us" in metadata:
         return _passage_reference(metadata)
     if "phase_rad" in metadata:
@@ -2016,6 +2097,8 @@ def check_result(metadata, result):
                        physical_device=False, sampling=False)
     elif "waits_us" in metadata:
         checked.update(_double_passage_summary(metadata, result["series"], reference))
+    elif "middle_decay_per_us" in metadata:
+        checked.update(_lossy_passage_summary(metadata, result["series"]))
     elif "peak_rad_per_us" in metadata:
         checked.update(_passage_summary(metadata, result["series"]))
     elif "phase_rad" in metadata:
@@ -2122,6 +2205,17 @@ def serve():
         Synthetic local dynamics with no loss or intermediate measurement.
         """
         return await runtime.execute("qutip_path_interference", request)
+
+    async def qutip_lossy_passage(request: dict[str, Any]) -> dict[str, Any]:
+        """How often is an excitation lost en route from site 1 to site 3?
+
+        Use lossy_passage.example in qutip_capabilities. Only the middle
+        site decays to vacuum, at population rate middle_decay_per_us.
+        Compare both pulse orders with the same sine and cosine envelopes.
+        Each reports unconditional arrival, cumulative loss, population
+        left on sites 1 and 2 and arrival for the corresponding ideal chain.
+        """
+        return await runtime.execute("qutip_lossy_passage", request)
 
     async def qutip_adiabatic_passage(request: dict[str, Any]) -> dict[str, Any]:
         """How much does the middle site fill while moving an excitation from 1 to 3?
@@ -2478,7 +2572,7 @@ def serve():
     for fn in (qutip_capabilities, qutip_example, qutip_simulate, qutip_relaxation,
                qutip_hahn_echo, qutip_rabi, qutip_zeno, qutip_leggett_garg,
                qutip_path_interference, qutip_excitation_transfer, qutip_qubit_transfer,
-               qutip_adiabatic_passage,
+               qutip_adiabatic_passage, qutip_lossy_passage,
                qutip_frequency_sweep, qutip_cavity_exchange,
                qutip_cavity_emission, qutip_photon_g2, qutip_photon_counts, qutip_photon_detector,
                qutip_ramsey_field, qutip_thermometry, qutip_tomography, qutip_helstrom,

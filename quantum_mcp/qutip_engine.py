@@ -514,12 +514,7 @@ def prepare_adiabatic_passage(request: dict) -> dict:
             "loss": False, "intermediate_measurements": False}
 
 
-def adiabatic_passage(request: dict) -> dict:
-    """Integrate both pulse orders in the site basis with the same initial excitation."""
-    meta = prepare_adiabatic_passage(request)
-    installed = require_sdk()
-    import qutip as qt
-
+def _passage_pulses(meta):
     # On x = t/T the Hamiltonian acquires a factor T, even for very short pulses.
     grid = [t/meta["duration_us"] for t in meta["times_us"]]
     strength = meta["peak_rad_per_us"]*meta["duration_us"]
@@ -530,12 +525,23 @@ def adiabatic_passage(request: dict) -> dict:
     def falling(t):
         return strength*cos(pi*t/2)
 
-    one, two, three = (qt.basis(3, i) for i in range(3))
-    left, right = one*two.dag(), two*three.dag()
     opts = {"method": meta["method"], "nsteps": 10000, "max_step": .02,
             "rtol": 1e-13, "atol": 1e-13, "store_states": True, "normalize_output": False}
+    orders = (("receiver_first", rising, falling), ("sender_first", falling, rising))
+    return grid, orders, opts
+
+
+def adiabatic_passage(request: dict) -> dict:
+    """Integrate both pulse orders in the site basis with the same initial excitation."""
+    meta = prepare_adiabatic_passage(request)
+    installed = require_sdk()
+    import qutip as qt
+
+    grid, orders, opts = _passage_pulses(meta)
+    one, two, three = (qt.basis(3, i) for i in range(3))
+    left, right = one*two.dag(), two*three.dag()
     series = {name: [] for name in PASSAGE_SERIES}
-    for order, u, v in (("receiver_first", rising, falling), ("sender_first", falling, rising)):
+    for order, u, v in orders:
         h = [[left + left.dag(), u], [right + right.dag(), v]]
         result = qt.sesolve(h, one, grid, options=opts)
         if list(result.times) != grid or len(result.states) != len(grid):
@@ -547,6 +553,62 @@ def adiabatic_passage(request: dict) -> dict:
                 raise RuntimeError("Excitation probability was not conserved")
             for site, weight in enumerate(weights, 1):
                 series[f"{order}_{site}"].append(weight/total)
+    return {**meta, "execution_kind": "local-dynamics", "versions": {"qutip": installed},
+            "series": series}
+
+
+LOSSY_PASSAGE_SERIES = tuple(f"{order}_{site}" for order in PASSAGE_ORDERS
+                             for site in (1, 2, 3, "lost"))
+
+
+def prepare_lossy_passage(request: dict) -> dict:
+    """Reuse the two pulse schedules, with irreversible decay on site 2."""
+    if type(request) is not dict or "middle_decay_per_us" not in request:
+        raise ValueError("Expected middle_decay_per_us and the adiabatic passage fields")
+    pulse = request.copy()
+    rate = pulse.pop("middle_decay_per_us")
+    _bounded(rate, "middle_decay_per_us", 0, 5)
+    if 0 < rate < MIN_DECAY:
+        raise ValueError(f"Use zero or middle_decay_per_us of at least {MIN_DECAY}")
+    meta = prepare_adiabatic_passage(pulse)
+    return {**meta, "middle_decay_per_us": rate, "input_sha256": digest(request),
+            "basis": [*meta["basis"], "|000>"], "solver": "mesolve", "loss": rate > 0,
+            "decay_channel": "|010> to |000>", "rate_convention": "population per us"}
+
+
+def lossy_passage(request: dict) -> dict:
+    """Track all outcomes, including transfers that end in the absorbing vacuum."""
+    meta = prepare_lossy_passage(request)
+    installed = require_sdk()
+    import qutip as qt
+
+    grid, orders, opts = _passage_pulses(meta)
+    one, two, three, vacuum = (qt.basis(4, i) for i in range(4))
+    left, right = one*two.dag(), two*three.dag()
+    jump = sqrt(meta["middle_decay_per_us"]*meta["duration_us"])*vacuum*two.dag()
+    series = {name: [] for name in LOSSY_PASSAGE_SERIES}
+    for order, u, v in orders:
+        h = [[left + left.dag(), u], [right + right.dag(), v]]
+        result = qt.mesolve(h, one.proj(), grid, c_ops=[jump], options=opts)
+        if list(result.times) != grid or len(result.states) != len(grid):
+            raise RuntimeError("Incomplete dissipative pulse evolution")
+        previous = 0.
+        for state in result.states:
+            diag = state.full().diagonal()
+            if any(not isfinite(abs(z)) or abs(z.imag) > _PHYSICAL_ATOL
+                   or z.real < -_PHYSICAL_ATOL for z in diag):
+                raise RuntimeError("Invalid density matrix populations")
+            weights = [float(z.real) for z in diag]
+            if abs(fsum(weights)-1) > _PHYSICAL_ATOL or weights[3] < previous-_PHYSICAL_ATOL:
+                raise RuntimeError("Invalid trace or decreasing vacuum probability")
+            # Remove integration noise only after checking the unconditional trace.
+            lost = min(1., max(previous, weights[3]))
+            series[order+"_lost"].append(lost)
+            previous = lost
+            sites = [max(0., p) for p in weights[:3]]
+            total = fsum(sites)
+            for site, p in enumerate(sites, 1):
+                series[f"{order}_{site}"].append((1-lost)*(p/total) if total else 0.)
     return {**meta, "execution_kind": "local-dynamics", "versions": {"qutip": installed},
             "series": series}
 

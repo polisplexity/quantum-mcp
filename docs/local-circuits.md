@@ -1810,6 +1810,43 @@ All six numerical series must agree with the reference within 1e-9.
 Run `python -m unittest discover -s tests -p "test_qutip_adiabatic_passage.py" -v`
 with the QuTiP and MCP dependencies available.
 
+### How often is an excitation lost on the way?
+
+Suppose the middle site of the [three-site chain](#can-pulse-order-keep-the-middle-site-nearly-empty)
+decays irreversibly to vacuum at a population rate of 0.5 per µs. Under
+the same 8 µs pulses, turning on the receiver link first gives 93.77%
+arrival and 4.53% loss. Reversing the order gives 12.84% arrival and
+85.62% loss. In both cases the remainder is still on sites 1 and 2.
+Arrival counts every run, including those that lost the excitation.
+
+Call `qutip_lossy_passage` on `qutip-serve` with
+`lossy_passage.example` from `qutip_capabilities`. For
+`python -m quantum_mcp qutip-lossy-passage`, send the inner request on stdin.
+
+```json
+{"request":{"schema_version":1,"peak_rad_per_us":2,"duration_us":8,"middle_decay_per_us":0.5,"times_us":[0,2,4,6,8]}}
+```
+
+Use the same pulse and time limits as for `qutip_adiabatic_passage`.
+Set `middle_decay_per_us` to zero for the ideal control or choose γ
+from 1e-9 to 5 per µs. For each order, `series` contains the three
+site probabilities and a fourth series with suffix `_lost`. This is
+the probability of vacuum, initially zero, increasing at rate γ P₂(t).
+It accumulates throughout the pulse even with only the endpoints requested.
+The summary reports `final_arrival`, `final_loss`, `final_on_sites_1_and_2`
+and `ideal_final_arrival` for the same order with γ set to zero.
+
+QuTiP solves the four-state master equation with a single jump from
+site 2 to vacuum of amplitude √γ. The vacuum never feeds back. A separate
+calculation evolves the unnormalized single-excitation amplitudes in the
+rotating dark and bright basis. The middle amplitude decays at rate γ/2.
+The missing squared norm gives cumulative loss. All eight series must
+agree within 1e-9. The example models a single excitation on resonant
+sites without additional noise, measurements or hardware calibration.
+
+Run `python -m unittest discover -s tests -p "test_qutip_lossy_passage.py" -v`
+with the QuTiP and MCP dependencies available.
+
 ### Does a midpoint measurement change the correlations?
 
 Call `qutip_leggett_garg` on `qutip-serve` with the example from
