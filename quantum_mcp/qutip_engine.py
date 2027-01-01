@@ -486,6 +486,71 @@ def excitation_transfer(request: dict) -> dict:
             "series": series}
 
 
+PASSAGE_ORDERS = ("receiver_first", "sender_first")
+PASSAGE_SERIES = tuple(f"{order}_{site}" for order in PASSAGE_ORDERS for site in (1, 2, 3))
+
+
+def prepare_adiabatic_passage(request: dict) -> dict:
+    """Check the complete pulse window and peak exchange rate before loading QuTiP."""
+    fields = {"schema_version", "peak_rad_per_us", "duration_us", "times_us"}
+    if type(request) is not dict or request.keys() != fields:
+        raise ValueError("Expected exactly " + ", ".join(sorted(fields)))
+    circuits._integer(request["schema_version"], "schema_version", 1, 1)
+    peak = request["peak_rad_per_us"]
+    _bounded(peak, "peak_rad_per_us", 0, 10)
+    if 0 < peak < MIN_COUPLING:
+        raise ValueError(f"Use zero or peak_rad_per_us of at least {MIN_COUPLING}")
+    _bounded(request["duration_us"], "duration_us", 1e-6, 10)
+    times = request["times_us"]
+    _validate_grid(times, "times_us")
+    if times[-1] != request["duration_us"]:
+        raise ValueError("times_us must end at duration_us")
+    return {**request, "times_us": times.copy(), "input_sha256": digest(request),
+            "basis": ["|100>", "|010>", "|001>"], "initial_state": "|100>",
+            "time_unit": "us", "solver": "sesolve", "method": "vern9",
+            "pulse_angle": "theta = pi*t/(2*duration_us)",
+            "links_12_23_over_peak": {"receiver_first": ["sin(theta)", "cos(theta)"],
+                                      "sender_first": ["cos(theta)", "sin(theta)"]},
+            "loss": False, "intermediate_measurements": False}
+
+
+def adiabatic_passage(request: dict) -> dict:
+    """Integrate both pulse orders in the site basis with the same initial excitation."""
+    meta = prepare_adiabatic_passage(request)
+    installed = require_sdk()
+    import qutip as qt
+
+    # On x = t/T the Hamiltonian acquires a factor T, even for very short pulses.
+    grid = [t/meta["duration_us"] for t in meta["times_us"]]
+    strength = meta["peak_rad_per_us"]*meta["duration_us"]
+
+    def rising(t):
+        return strength*sin(pi*t/2)
+
+    def falling(t):
+        return strength*cos(pi*t/2)
+
+    one, two, three = (qt.basis(3, i) for i in range(3))
+    left, right = one*two.dag(), two*three.dag()
+    opts = {"method": meta["method"], "nsteps": 10000, "max_step": .02,
+            "rtol": 1e-13, "atol": 1e-13, "store_states": True, "normalize_output": False}
+    series = {name: [] for name in PASSAGE_SERIES}
+    for order, u, v in (("receiver_first", rising, falling), ("sender_first", falling, rising)):
+        h = [[left + left.dag(), u], [right + right.dag(), v]]
+        result = qt.sesolve(h, one, grid, options=opts)
+        if list(result.times) != grid or len(result.states) != len(grid):
+            raise RuntimeError("Incomplete pulse evolution")
+        for state in result.states:
+            weights = [float(abs(z)**2) for z in state.full().ravel()]
+            total = fsum(weights)
+            if not isfinite(total) or abs(total-1) > _PHYSICAL_ATOL:
+                raise RuntimeError("Excitation probability was not conserved")
+            for site, weight in enumerate(weights, 1):
+                series[f"{order}_{site}"].append(weight/total)
+    return {**meta, "execution_kind": "local-dynamics", "versions": {"qutip": installed},
+            "series": series}
+
+
 def prepare_qubit_transfer(request: dict) -> dict:
     """Use the same links and time grid as the single-excitation experiment."""
     chain = prepare_excitation_transfer(request)

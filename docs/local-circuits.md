@@ -1766,6 +1766,50 @@ gate. It uses no shared pair, intermediate readout or hardware data.
 Run `python -m unittest discover -s tests -p "test_qutip_qubit_transfer.py" -v`
 with QuTiP 5.3.0 and MCP to repeat the checks.
 
+### Can pulse order keep the middle site nearly empty?
+
+Start with one excitation on site 1 of a resonant three-site chain. At 8 µs,
+with a peak exchange rate of 2 rad/µs, switching on the receiver link first
+gives a 96.34% chance of arrival at site 3. The middle site never exceeds
+3.79% population. Reversing the pulse order gives 86.99% arrival and a
+99.05% middle-site peak. A short pulse can reverse the advantage in arrival.
+
+Call `qutip_adiabatic_passage` on `qutip-serve` with
+`adiabatic_passage.example` from `qutip_capabilities`. For
+`python -m quantum_mcp qutip-adiabatic-passage`, send the inner request on stdin.
+
+```json
+{"request":{"schema_version":1,"peak_rad_per_us":2,"duration_us":8,"times_us":[0,2,4,6,8]}}
+```
+
+Set peak g to zero for an idle chain or use 1e-9 to 10 rad/µs. Duration T
+ranges from 1e-6 to 10 µs. Include both endpoints in a grid of 2 to 101
+times at least 1e-6 µs apart. With θ = πt/(2T), the couplings in H/ℏ
+on links 1–2 and 2–3 are g sin θ and g cos θ for `receiver_first`.
+The `sender_first` control exchanges those functions. All other entries
+vanish apart from the symmetric counterparts. Both schedules have the
+same instantaneous sum of squared couplings. The simulation assumes
+lossless exchange and no intermediate measurements.
+
+In `series`, each order has suffixes `_1`, `_2` and `_3` for the three
+site probabilities. Each order also has a summary with `final_arrival`
+and two middle-site peaks. `max_sampled_middle` uses the requested grid.
+Taking only the endpoints here would give 12.88% for the sender-first
+peak. `max_continuous_middle` uses the analytic maximum over the full pulse.
+
+QuTiP integrates the time-dependent Schrödinger equation in the site
+basis. An independent check rotates the outer sites into dark and bright
+modes. In dimensionless time x = t/T the rotation rate has magnitude
+a = π/2 and the bright mode couples to site 2 with strength k = gT.
+With w = √(a² + k²), the middle populations are
+[a k (1 − cos(wx))/w²]² for receiver first and [k sin(wx)/w]² for
+sender first. Their first maxima on the window occur at min(1, π/w)
+and π/(2w), respectively, for nonzero g. At zero coupling both vanish.
+All six numerical series must agree with the reference within 1e-9.
+
+Run `python -m unittest discover -s tests -p "test_qutip_adiabatic_passage.py" -v`
+with the QuTiP and MCP dependencies available.
+
 ### Does a midpoint measurement change the correlations?
 
 Call `qutip_leggett_garg` on `qutip-serve` with the example from

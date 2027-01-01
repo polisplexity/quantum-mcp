@@ -24,6 +24,7 @@ def qutip_capabilities() -> dict[str, Any]:
         "operations": ["qutip_capabilities", "qutip_example", "qutip_simulate", "qutip_relaxation",
                        "qutip_hahn_echo", "qutip_rabi", "qutip_zeno", "qutip_leggett_garg",
                        "qutip_path_interference", "qutip_excitation_transfer", "qutip_qubit_transfer",
+                       "qutip_adiabatic_passage",
                        "qutip_frequency_sweep", "qutip_cavity_exchange",
                        "qutip_cavity_emission", "qutip_photon_g2", "qutip_photon_counts",
                        "qutip_photon_detector", "qutip_ramsey_field", "qutip_thermometry",
@@ -298,6 +299,15 @@ def qutip_capabilities() -> dict[str, Any]:
             "times_us": "2 to 101 points from zero, at least 1e-6 us apart",
             "example": {"schema_version": 1, "link_rad_per_us": 1, "phase_rad": pi,
                         "times_us": [0, pi/4, pi/2, pi/sqrt(2)]}},
+        "adiabatic_passage": {
+            "series": list(qutip_engine.PASSAGE_SERIES),
+            "orders": list(qutip_engine.PASSAGE_ORDERS),
+            "summary_per_order": ["final_arrival", "max_sampled_middle", "max_continuous_middle"],
+            "positive_peak_rad_per_us": [qutip_engine.MIN_COUPLING, 10], "zero_allowed": True,
+            "duration_us": [1e-6, 10],
+            "times_us": "2 to 101 points from zero to duration_us inclusive, at least 1e-6 us apart",
+            "example": {"schema_version": 1, "peak_rad_per_us": 2, "duration_us": 8,
+                        "times_us": [0, 2, 4, 6, 8]}},
         "qubit_transfer": {
             "input_order": list(qutip_engine.PAULI_INPUTS), "receiver_correction": "Z",
             "series": list(qutip_engine.QUBIT_TRANSFER_SERIES),
@@ -1118,6 +1128,56 @@ def _transfer_summary(meta, series, maximum):
             "abs_tolerance": tol, "physical_device": False, "sampling": False}
 
 
+def qutip_adiabatic_passage(request: dict[str, Any]) -> dict[str, Any]:
+    """Compare arrival and transient middle-site occupation for two pulse orders."""
+    return runtime.execute_sync("qutip_adiabatic_passage", request)
+
+
+def _passage_reference(meta):
+    """Rotate to dark and bright modes with constant angular velocity in t/T."""
+    a = pi/2
+    k = meta["peak_rad_per_us"]*meta["duration_us"]
+    w = hypot(a, k)
+    series = {name: [] for name in qutip_engine.PASSAGE_SERIES}
+    if k == 0:
+        return {name: [float(name.endswith("_1"))]*len(meta["times_us"]) for name in series}
+    for t in meta["times_us"]:
+        x = t/meta["duration_us"]
+        c, s = cos(a*x), sin(a*x)
+        z = 2*sin(w*x/2)**2
+        # Receiver first starts in the dark mode. Reversal starts in the
+        # bright mode, moves the angle backwards and swaps the projections.
+        d, b = 1-(a/w)**2*z, a/w*sin(w*x)
+        forward = (d*c+b*s, -a*k*z/w**2, -d*s+b*c)
+        d, b = a/w*sin(w*x), cos(w*x)
+        reverse = (d*s+b*c, -k/w*sin(w*x), -d*c+b*s)
+        for name, amplitude in zip(series, (*forward, *reverse), strict=True):
+            series[name].append(amplitude**2)
+    return series
+
+
+def _passage_summary(meta, series):
+    """The middle peaks when 1-cos(wx) or |sin(wx)| first reaches its maximum."""
+    k = meta["peak_rad_per_us"]*meta["duration_us"]
+    a = pi/2
+    w = hypot(a, k)
+    # w >= pi/2, so the first sine peak always fits. The cosine trough may not.
+    peaks = {"receiver_first": (a*k*(1-cos(min(w, pi)))/w**2)**2,
+             "sender_first": (k/w)**2}
+    summary = {"physical_device": False, "sampling": False,
+               "reference_method": "closed form in the rotating dark and bright basis"}
+    for order, peak in peaks.items():
+        first, middle, last = (series[f"{order}_{i}"] for i in (1, 2, 3))
+        for row in zip(first, middle, last, strict=True):
+            if min(row) < 0 or max(row) > 1 or abs(sum(row)-1) > TOLERANCE:
+                raise RuntimeError("Invalid pulse populations")
+        if max(middle) > peak + TOLERANCE:
+            raise RuntimeError("Sample exceeds the continuous peak")
+        summary[order] = {"final_arrival": last[-1], "max_sampled_middle": max(middle),
+                          "max_continuous_middle": peak}
+    return summary
+
+
 def qutip_qubit_transfer(request: dict[str, Any]) -> dict[str, Any]:
     """Compare six input fidelities before and after a Z correction at site 3."""
     return runtime.execute_sync("qutip_qubit_transfer", request)
@@ -1724,6 +1784,8 @@ def _telegraph_reference(meta):
 
 
 def _reference(metadata):
+    if "peak_rad_per_us" in metadata:
+        return _passage_reference(metadata)
     if "phase_rad" in metadata:
         return _path_reference(metadata)
     if "receiver_correction" in metadata:
@@ -1954,6 +2016,8 @@ def check_result(metadata, result):
                        physical_device=False, sampling=False)
     elif "waits_us" in metadata:
         checked.update(_double_passage_summary(metadata, result["series"], reference))
+    elif "peak_rad_per_us" in metadata:
+        checked.update(_passage_summary(metadata, result["series"]))
     elif "phase_rad" in metadata:
         checked.update(_path_summary(metadata, result["series"], maximum))
     elif "receiver_correction" in metadata:
@@ -2058,6 +2122,17 @@ def serve():
         Synthetic local dynamics with no loss or intermediate measurement.
         """
         return await runtime.execute("qutip_path_interference", request)
+
+    async def qutip_adiabatic_passage(request: dict[str, Any]) -> dict[str, Any]:
+        """How much does the middle site fill while moving an excitation from 1 to 3?
+
+        Use adiabatic_passage.example in qutip_capabilities. Compare turning
+        on the receiver link first with the reverse order at the same peak
+        exchange rate and duration. Each order reports final arrival and
+        both the sampled and analytic continuous peak population of site 2.
+        Assumes three resonant, lossless sites with sine and cosine pulses.
+        """
+        return await runtime.execute("qutip_adiabatic_passage", request)
 
     async def qutip_qubit_transfer(request: dict[str, Any]) -> dict[str, Any]:
         """Does a three-site chain preserve a qubit, including its phase?
@@ -2403,6 +2478,7 @@ def serve():
     for fn in (qutip_capabilities, qutip_example, qutip_simulate, qutip_relaxation,
                qutip_hahn_echo, qutip_rabi, qutip_zeno, qutip_leggett_garg,
                qutip_path_interference, qutip_excitation_transfer, qutip_qubit_transfer,
+               qutip_adiabatic_passage,
                qutip_frequency_sweep, qutip_cavity_exchange,
                qutip_cavity_emission, qutip_photon_g2, qutip_photon_counts, qutip_photon_detector,
                qutip_ramsey_field, qutip_thermometry, qutip_tomography, qutip_helstrom,
