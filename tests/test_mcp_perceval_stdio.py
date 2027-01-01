@@ -66,7 +66,8 @@ class McpStdioPercevalTests(unittest.TestCase):
                                       "perceval_simulate", "perceval_overlap",
                                       "perceval_interferometer", "perceval_visibility",
                                       "perceval_phase", "perceval_coherence", "perceval_hbt",
-                                      "perceval_heralding", "perceval_heralded_hbt"})
+                                      "perceval_heralding", "perceval_heralded_hbt",
+                                      "perceval_multiplex"})
         for tool in tools.values():
             self.assertTrue(tool.annotations.readOnlyHint)
             self.assertFalse(tool.annotations.openWorldHint)

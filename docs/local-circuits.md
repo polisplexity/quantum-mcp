@@ -4389,6 +4389,59 @@ visibility. Inferring photon overlap requires additional assumptions. Even
 ideal indistinguishable photons at reflectivity 0.25 give visibility 0.6.
 This analysis runs locally without sampling, hardware or the native SDK.
 
+## How many photon sources should feed one output?
+
+In this idealized example, eight sources deliver a photon on 46.07% of
+pulses. Sixteen sources produce more heralds but deliver a photon on only
+40.55% of pulses. The extra switching stage costs more than it adds.
+
+Call `perceval_multiplex` on `perceval-serve` with this synthetic request.
+The same input is available in `multiplex.example` from
+`perceval_capabilities`. Pipe the inner request object to
+`python -m quantum_mcp perceval-multiplex` for the CLI.
+
+```json
+{
+  "request": {
+    "schema_version": 1,
+    "source_probability": 0.25,
+    "stage_transmission": 0.8,
+    "source_counts": [1, 2, 4, 8, 16]
+  }
+}
+```
+
+| Sources | Switches on one path | At least one herald | Photon delivered |
+|---:|---:|---:|---:|
+| 1 | 0 | 25.00% | 25.00% |
+| 2 | 1 | 43.75% | 35.00% |
+| 4 | 2 | 68.36% | 43.75% |
+| 8 | 3 | 89.99% | 46.07% |
+| 16 | 4 | 99.00% | 40.55% |
+
+Each independent source emits either zero or one photon per pulse, with
+success probability `p`. A perfect herald tells the selector which sources
+succeeded. If any succeeded, one photon enters a balanced binary tree.
+All others are discarded. The selected photon survives each stage with
+probability `t` (power transmission). With `n` sources and `d = log2(n)`,
+delivery probability is `(1 - (1 - p)^n) * t^d`. One source bypasses
+the selector. With lossless switches the largest bank in this example wins.
+
+Supply both probabilities in [0, 1] and a nonempty list of distinct counts
+from 1, 2, 4, 8, 16, 32 and 64. Rows follow input order. No herald, routing
+loss and delivery are mutually exclusive outcomes per pulse.
+`difference_from_single` compares delivery with one unswitched source,
+even if that option was omitted. `optimal_sources` lists all best counts
+among those supplied, in ascending order. Use `fewest_optimal_sources`
+to break a tie. If the source is dark, every option ties at zero.
+Ranking uses exact fractions from the decimal representation of the parsed
+numbers. Displayed probabilities can round to the same value.
+
+This local calculation assumes identical synchronized sources and ignores
+false heralds, multiphoton emission, detector inefficiency and storage.
+A measured click rate alone does not establish the source probability.
+The model needs no native SDK, sampling or physical device.
+
 ## Does a third detector change the coincidence result?
 
 A herald detector H flags some pulses. Two threshold detectors A and B

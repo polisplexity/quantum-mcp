@@ -1,5 +1,6 @@
 """Local single-photon interferometry and two-photon interference."""
 
+from fractions import Fraction
 from importlib.metadata import distributions
 from math import atan2, cos, exp, hypot, isfinite, log, log1p, pi, sin, tau
 import os
@@ -16,6 +17,7 @@ SDK = {"perceval-quandela": "1.3.2", "exqalibur": "1.4.2", "protobuf": "7.34.1",
 LABELS = ("20", "11", "02")
 SHOTS = 4096
 MAX_PHASES = 129
+_SOURCE_COUNTS = (1, 2, 4, 8, 16, 32, 64)
 _DELAY_PS = {"fs": .001, "ps": 1., "ns": 1000.}
 
 
@@ -54,7 +56,13 @@ def perceval_capabilities() -> dict[str, Any]:
         "operations": ["perceval_capabilities", "perceval_example", "perceval_simulate",
                        "perceval_overlap", "perceval_interferometer", "perceval_visibility",
                        "perceval_phase", "perceval_coherence", "perceval_hbt",
-                       "perceval_heralding", "perceval_heralded_hbt"],
+                       "perceval_heralding", "perceval_heralded_hbt", "perceval_multiplex"],
+        "multiplex": {
+            "requires_native_sdk": False, "sampling": False,
+            "source_probability": [0, 1], "stage_transmission": [0, 1],
+            "allowed_source_counts": list(_SOURCE_COUNTS),
+            "example": {"schema_version": 1, "source_probability": .25, "stage_transmission": .8,
+                        "source_counts": [1, 2, 4, 8, 16]}},
         "heralded_hbt": {
             "requires_native_sdk": False, "sampling": False, "confidence": .95,
             "pulses": [1, 1_000_000], "bit_order": ["herald", "a", "b"],
@@ -401,6 +409,55 @@ def perceval_hbt(request: dict[str, Any]) -> dict[str, Any]:
             "observable": "same-pulse threshold clicks", "background_corrected": False}
 
 
+def perceval_multiplex(request: dict[str, Any]) -> dict[str, Any]:
+    """Choose a source count for maximum single-photon delivery per pulse.
+
+    Use multiplex.example from perceval_capabilities. For each size of a
+    balanced binary selector, route one photon if any source succeeds.
+    Assume independent identical zero-or-one photon sources, perfect heralds
+    and equal power transmission at every stage. Supply probabilities, not
+    detector counts. Analytic model only, with no sampling or hardware.
+    """
+    keys = {"schema_version", "source_probability", "stage_transmission", "source_counts"}
+    if (type(request) is not dict or request.keys() != keys
+            or type(request["schema_version"]) is not int or request["schema_version"] != 1):
+        raise ValueError("Expected schema_version 1, source_probability, stage_transmission and source_counts")
+    counts = request["source_counts"]
+    if (type(counts) is not list or not 1 <= len(counts) <= len(_SOURCE_COUNTS)
+            or any(type(n) is not int or n not in _SOURCE_COUNTS for n in counts)
+            or len(set(counts)) != len(counts)):
+        raise ValueError("Supply distinct source counts from 1, 2, 4, 8, 16, 32 and 64")
+    for key in ("source_probability", "stage_transmission"):
+        if type(request[key]) not in (int, float) or not 0 <= request[key] <= 1:
+            raise ValueError(f"Expected {key} as a probability in [0, 1]")
+
+    # Compare before rounding. Two near-certain probabilities can both print as 1.
+    p = Fraction(str(request["source_probability"]))
+    t = Fraction(str(request["stage_transmission"]))
+    scores, rows = {}, []
+    for n in counts:
+        stages = n.bit_length() - 1
+        empty = (1 - p) ** n
+        available = 1 - empty
+        transmission = t ** stages
+        delivered = available * transmission
+        scores[n] = delivered
+        rows.append({"sources": n, "stages": stages, "no_herald_probability": float(empty),
+                     "any_herald_probability": float(available), "path_transmission": float(transmission),
+                     "routing_loss_probability": float(available - delivered),
+                     "delivery_probability": float(delivered),
+                     "difference_from_single": float(delivered - p)})
+
+    best = max(scores.values())
+    optimal = sorted(n for n in counts if scores[n] == best)
+    data = {**request, "source_counts": list(counts)}
+    return {"request": data, "input_sha256": digest(data), "schema_version": 1,
+            "execution_kind": "local-analytic-multiplexing", "physical_device": False, "sampling": False,
+            "assumptions": "Independent identical single-photon trials, perfect heralds, one balanced path",
+            "candidates": rows, "optimal_sources": optimal, "fewest_optimal_sources": optimal[0],
+            "best_delivery_probability": float(best), "improves_on_single": best > p}
+
+
 def perceval_heralded_hbt(request: dict[str, Any]) -> dict[str, Any]:
     """Does selecting pulses by a third detector change the coincidence ratio?
 
@@ -660,6 +717,6 @@ def serve():
     hints = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
     for fn in (perceval_capabilities, perceval_example, perceval_simulate, perceval_overlap,
                perceval_interferometer, perceval_visibility, perceval_phase, perceval_coherence,
-               perceval_hbt, perceval_heralding, perceval_heralded_hbt):
+               perceval_hbt, perceval_heralding, perceval_heralded_hbt, perceval_multiplex):
         server.tool(annotations=hints)(fn)
     server.run(transport="stdio")
