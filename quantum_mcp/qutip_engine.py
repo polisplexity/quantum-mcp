@@ -613,6 +613,49 @@ def lossy_passage(request: dict) -> dict:
             "series": series}
 
 
+MAX_PASSAGE_DURATIONS = 16
+
+
+def passage_trial(plan: dict, duration: float) -> dict:
+    """Observe both endpoints of a single candidate with the same loss model."""
+    return {"schema_version": plan["schema_version"], "peak_rad_per_us": plan["peak_rad_per_us"],
+            "middle_decay_per_us": plan["middle_decay_per_us"], "duration_us": duration,
+            "times_us": [0, duration]}
+
+
+def prepare_passage_plan(request: dict) -> dict:
+    """Check all candidates and both probability limits before starting a worker."""
+    fields = {"schema_version", "peak_rad_per_us", "middle_decay_per_us", "durations_us",
+              "min_arrival", "max_loss"}
+    if type(request) is not dict or request.keys() != fields:
+        raise ValueError("Expected exactly " + ", ".join(sorted(fields)))
+    for name in ("min_arrival", "max_loss"):
+        _bounded(request[name], name, 0, 1)
+    times = request["durations_us"]
+    if type(times) is not list or not 1 <= len(times) <= MAX_PASSAGE_DURATIONS:
+        raise ValueError(f"Expected a list of 1 to {MAX_PASSAGE_DURATIONS} durations_us")
+    for t in times:
+        _bounded(t, "durations_us", 1e-6, 10)
+    if len(set(times)) != len(times):
+        raise ValueError("Each duration must be distinct")
+    # Inherit the single-transfer contract for the common physical parameters.
+    meta = prepare_lossy_passage(passage_trial(request, times[0]))
+    del meta["duration_us"], meta["times_us"]
+    return {**meta, **request, "durations_us": times.copy(), "input_sha256": digest(request)}
+
+
+def passage_plan(request: dict) -> dict:
+    """Calculate final populations in input order without assuming monotonicity."""
+    meta = prepare_passage_plan(request)
+    series = {name: [] for name in LOSSY_PASSAGE_SERIES}
+    for duration in meta["durations_us"]:
+        trial = lossy_passage(passage_trial(meta, duration))
+        for name, values in series.items():
+            values.append(trial["series"][name][-1])
+    return {**meta, "execution_kind": "local-dynamics", "versions": trial["versions"],
+            "series": series}
+
+
 def prepare_qubit_transfer(request: dict) -> dict:
     """Use the same links and time grid as the single-excitation experiment."""
     chain = prepare_excitation_transfer(request)

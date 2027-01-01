@@ -70,7 +70,7 @@ class McpStdioQutipTests(unittest.TestCase):
         self.assertEqual(tools, {"qutip_capabilities", "qutip_example", "qutip_simulate",
                                  "qutip_relaxation", "qutip_hahn_echo", "qutip_rabi", "qutip_zeno",
                                  "qutip_leggett_garg", "qutip_path_interference",
-                                 "qutip_excitation_transfer", "qutip_qubit_transfer", "qutip_adiabatic_passage", "qutip_lossy_passage",
+                                 "qutip_excitation_transfer", "qutip_qubit_transfer", "qutip_adiabatic_passage", "qutip_lossy_passage", "qutip_passage_plan",
                                  "qutip_frequency_sweep", "qutip_cavity_exchange", "qutip_cavity_emission",
                                  "qutip_photon_g2", "qutip_photon_counts", "qutip_photon_detector",
                                  "qutip_ramsey_field", "qutip_thermometry", "qutip_tomography", "qutip_helstrom",

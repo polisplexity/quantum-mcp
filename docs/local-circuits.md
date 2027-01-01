@@ -1847,6 +1847,49 @@ sites without additional noise, measurements or hardware calibration.
 Run `python -m unittest discover -s tests -p "test_qutip_lossy_passage.py" -v`
 with the QuTiP and MCP dependencies available.
 
+### Which listed pulse is fast enough and loses little enough?
+
+Suppose at least 90% of the excitations must arrive and at most 5%
+may be lost. Of the four durations below, **7 µs with the receiver link
+first** is the fastest choice that meets both targets. At 6 µs, arrival
+already exceeds 90%, but 6.27% is lost. Raising the loss limit to 7%
+makes the shorter pulse eligible.
+
+Call `qutip_passage_plan` on `qutip-serve` with `passage_plan.example`
+from `qutip_capabilities`. For `python -m quantum_mcp qutip-passage-plan`,
+send the inner request on stdin.
+
+```json
+{"request":{"schema_version":1,"peak_rad_per_us":2,"middle_decay_per_us":0.5,"durations_us":[8,1,6,7],"min_arrival":0.9,"max_loss":0.05}}
+```
+
+| Duration | Receiver first, arrival | Receiver first, loss | Sender first, arrival | Sender first, loss |
+|---|---:|---:|---:|---:|
+| 8 µs | 93.77% | 4.53% | 12.84% | 85.62% |
+| 1 µs | 8.34% | 9.99% | 56.33% | 15.42% |
+| 6 µs | 93.16% | 6.27% | 16.70% | 78.24% |
+| 7 µs | 93.67% | 4.93% | 0.34% | 81.92% |
+
+Supply 1 to 16 distinct durations from 1e-6 to 10 µs in any order.
+The [loss model](#how-often-is-an-excitation-lost-on-the-way) and its
+bounds on peak exchange and middle-site decay apply to every candidate.
+The solver evaluates both pulse orders for every duration. Arrival can
+fall as duration increases. The search covers only the supplied list.
+
+`series` gives endpoint populations in input order. Each row of
+`alternatives` checks both limits on the same pulse. Comparisons use
+unrounded solver probabilities with inclusive bounds in [0, 1].
+`near_boundary` flags values within 1e-9 of either threshold. Such a
+decision can be sensitive to numerical error. The solver adds no slack.
+
+`shortest_orders` reports every feasible order at `shortest_us`.
+When both qualify, `selected` gives the receiver-first row by convention.
+Set `min_arrival` to 0.95 to see `no_feasible_candidate` with null
+`selected` and `shortest_us`. The full table remains available.
+
+Run `python -m unittest discover -s tests -p "test_qutip_passage_plan.py" -v`
+with the QuTiP and MCP dependencies available.
+
 ### Does a midpoint measurement change the correlations?
 
 Call `qutip_leggett_garg` on `qutip-serve` with the example from

@@ -133,6 +133,7 @@ def main():
                qutip_api.qutip_excitation_transfer, qutip_api.qutip_qubit_transfer,
                qutip_api.qutip_adiabatic_passage,
                qutip_api.qutip_lossy_passage,
+               qutip_api.qutip_passage_plan,
                qutip_api.qutip_frequency_sweep, qutip_api.qutip_cavity_exchange, qutip_api.qutip_cavity_emission,
                qutip_api.qutip_photon_g2, qutip_api.qutip_photon_counts, qutip_api.qutip_photon_detector,
                qutip_api.qutip_ramsey_field, qutip_api.qutip_thermometry, qutip_api.qutip_tomography,

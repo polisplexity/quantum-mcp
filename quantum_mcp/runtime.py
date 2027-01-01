@@ -133,6 +133,7 @@ async def execute(operation, request):
              "qutip_hahn_echo": "local-dynamics", "qutip_rabi": "local-dynamics", "qutip_zeno": "local-dynamics",
              "qutip_leggett_garg": "local-dynamics",
              "qutip_path_interference": "local-dynamics",
+             "qutip_passage_plan": "local-dynamics",
              "qutip_lossy_passage": "local-dynamics",
              "qutip_adiabatic_passage": "local-dynamics",
              "qutip_qubit_transfer": "local-dynamics",
@@ -296,7 +297,7 @@ async def execute(operation, request):
             t1_engine.require_sdk()
             payload = json.dumps(request, allow_nan=False, separators=(",", ":")).encode("ascii")
         elif operation in ("qutip_simulate", "qutip_relaxation", "qutip_hahn_echo", "qutip_rabi", "qutip_zeno", "qutip_leggett_garg",
-                           "qutip_path_interference", "qutip_excitation_transfer", "qutip_qubit_transfer", "qutip_adiabatic_passage", "qutip_lossy_passage", "qutip_frequency_sweep", "qutip_cavity_exchange", "qutip_cavity_emission",
+                           "qutip_path_interference", "qutip_excitation_transfer", "qutip_qubit_transfer", "qutip_adiabatic_passage", "qutip_lossy_passage", "qutip_passage_plan", "qutip_frequency_sweep", "qutip_cavity_exchange", "qutip_cavity_emission",
                            "qutip_photon_g2", "qutip_photon_counts", "qutip_photon_detector",
                            "qutip_ramsey_field", "qutip_thermometry", "qutip_tomography", "qutip_helstrom",
                            "qutip_bell_witness", "qutip_fluorescence", "qutip_lifetime",
@@ -321,6 +322,7 @@ async def execute(operation, request):
                              "qutip_noisy_teleportation": qutip_engine.prepare_noisy_teleportation,
                              "qutip_bell_purification": qutip_engine.prepare_bell_purification,
                              "qutip_path_interference": qutip_engine.prepare_path_interference,
+                             "qutip_passage_plan": qutip_engine.prepare_passage_plan,
                              "qutip_lossy_passage": qutip_engine.prepare_lossy_passage,
                              "qutip_adiabatic_passage": qutip_engine.prepare_adiabatic_passage,
                              "qutip_qubit_transfer": qutip_engine.prepare_qubit_transfer,
@@ -427,7 +429,7 @@ async def execute(operation, request):
             from .t1_api import check_result
             return check_result(metadata, result)
         if operation in ("qutip_simulate", "qutip_relaxation", "qutip_hahn_echo", "qutip_rabi", "qutip_zeno", "qutip_leggett_garg",
-                         "qutip_path_interference", "qutip_excitation_transfer", "qutip_qubit_transfer", "qutip_adiabatic_passage", "qutip_lossy_passage", "qutip_frequency_sweep", "qutip_cavity_exchange", "qutip_cavity_emission",
+                         "qutip_path_interference", "qutip_excitation_transfer", "qutip_qubit_transfer", "qutip_adiabatic_passage", "qutip_lossy_passage", "qutip_passage_plan", "qutip_frequency_sweep", "qutip_cavity_exchange", "qutip_cavity_emission",
                          "qutip_photon_g2", "qutip_photon_counts", "qutip_photon_detector",
                          "qutip_ramsey_field", "qutip_thermometry", "qutip_tomography", "qutip_helstrom",
                          "qutip_bell_witness", "qutip_fluorescence", "qutip_lifetime",

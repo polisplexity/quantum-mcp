@@ -24,7 +24,7 @@ def qutip_capabilities() -> dict[str, Any]:
         "operations": ["qutip_capabilities", "qutip_example", "qutip_simulate", "qutip_relaxation",
                        "qutip_hahn_echo", "qutip_rabi", "qutip_zeno", "qutip_leggett_garg",
                        "qutip_path_interference", "qutip_excitation_transfer", "qutip_qubit_transfer",
-                       "qutip_adiabatic_passage", "qutip_lossy_passage",
+                       "qutip_adiabatic_passage", "qutip_lossy_passage", "qutip_passage_plan",
                        "qutip_frequency_sweep", "qutip_cavity_exchange",
                        "qutip_cavity_emission", "qutip_photon_g2", "qutip_photon_counts",
                        "qutip_photon_detector", "qutip_ramsey_field", "qutip_thermometry",
@@ -299,6 +299,16 @@ def qutip_capabilities() -> dict[str, Any]:
             "times_us": "2 to 101 points from zero, at least 1e-6 us apart",
             "example": {"schema_version": 1, "link_rad_per_us": 1, "phase_rad": pi,
                         "times_us": [0, pi/4, pi/2, pi/sqrt(2)]}},
+        "passage_plan": {
+            "series": list(qutip_engine.LOSSY_PASSAGE_SERIES),
+            "orders": list(qutip_engine.PASSAGE_ORDERS),
+            "positive_peak_rad_per_us": [qutip_engine.MIN_COUPLING, 10], "zero_peak_allowed": True,
+            "positive_middle_decay_per_us": [qutip_engine.MIN_DECAY, 5], "zero_decay_allowed": True,
+            "durations_us": [1e-6, 10], "distinct_durations": [1, qutip_engine.MAX_PASSAGE_DURATIONS],
+            "min_arrival": [0, 1], "max_loss": [0, 1],
+            "selection": "shortest listed duration meeting both inclusive limits, receiver first on ties",
+            "example": {"schema_version": 1, "peak_rad_per_us": 2, "middle_decay_per_us": 0.5,
+                        "durations_us": [8, 1, 6, 7], "min_arrival": 0.9, "max_loss": 0.05}},
         "lossy_passage": {
             "series": list(qutip_engine.LOSSY_PASSAGE_SERIES),
             "orders": list(qutip_engine.PASSAGE_ORDERS),
@@ -1139,6 +1149,45 @@ def _transfer_summary(meta, series, maximum):
             "abs_tolerance": tol, "physical_device": False, "sampling": False}
 
 
+def qutip_passage_plan(request: dict[str, Any]) -> dict[str, Any]:
+    """Find the shortest listed transfer that meets both probability limits."""
+    return runtime.execute_sync("qutip_passage_plan", request)
+
+
+def _passage_plan_reference(meta):
+    series = {name: [] for name in qutip_engine.LOSSY_PASSAGE_SERIES}
+    for duration in meta["durations_us"]:
+        reference = _lossy_passage_reference(qutip_engine.passage_trial(meta, duration))
+        for name, values in series.items():
+            values.append(reference[name][-1])
+    return series
+
+
+def _passage_plan_summary(meta, series):
+    # Decide only after all worker populations have passed the independent check.
+    rows = []
+    floor, cap = meta["min_arrival"], meta["max_loss"]
+    for i, duration in enumerate(meta["durations_us"]):
+        for order in qutip_engine.PASSAGE_ORDERS:
+            pops = [series[f"{order}_{site}"][i] for site in (1, 2, 3, "lost")]
+            if min(pops) < 0 or max(pops) > 1 or abs(sum(pops)-1) > TOLERANCE:
+                raise RuntimeError("Invalid candidate populations")
+            first, middle, arrival, loss = pops
+            rows.append({"duration_us": duration, "order": order,
+                         "final_arrival": arrival, "final_loss": loss,
+                         "final_on_sites_1_and_2": first+middle,
+                         "meets_arrival": arrival >= floor, "meets_loss": loss <= cap,
+                         "feasible": arrival >= floor and loss <= cap,
+                         "near_boundary": min(abs(arrival-floor), abs(loss-cap)) <= TOLERANCE})
+    feasible = [r for r in rows if r["feasible"]]
+    shortest = min((r["duration_us"] for r in feasible), default=None)
+    winners = [r for r in feasible if r["duration_us"] == shortest]
+    return {"physical_device": False, "sampling": False, "scope": "listed durations only",
+            "alternatives": rows, "status": "feasible" if winners else "no_feasible_candidate",
+            "shortest_us": shortest, "shortest_orders": [r["order"] for r in winners],
+            "selected": winners[0] if winners else None}
+
+
 def qutip_lossy_passage(request: dict[str, Any]) -> dict[str, Any]:
     """Calculate arrival and cumulative loss for two exchange pulse orders."""
     return runtime.execute_sync("qutip_lossy_passage", request)
@@ -1863,6 +1912,8 @@ def _telegraph_reference(meta):
 
 
 def _reference(metadata):
+    if "durations_us" in metadata:
+        return _passage_plan_reference(metadata)
     if "middle_decay_per_us" in metadata:
         return _lossy_passage_reference(metadata)
     if "peak_rad_per_us" in metadata:
@@ -2097,6 +2148,8 @@ def check_result(metadata, result):
                        physical_device=False, sampling=False)
     elif "waits_us" in metadata:
         checked.update(_double_passage_summary(metadata, result["series"], reference))
+    elif "durations_us" in metadata:
+        checked.update(_passage_plan_summary(metadata, result["series"]))
     elif "middle_decay_per_us" in metadata:
         checked.update(_lossy_passage_summary(metadata, result["series"]))
     elif "peak_rad_per_us" in metadata:
@@ -2205,6 +2258,18 @@ def serve():
         Synthetic local dynamics with no loss or intermediate measurement.
         """
         return await runtime.execute("qutip_path_interference", request)
+
+    async def qutip_passage_plan(request: dict[str, Any]) -> dict[str, Any]:
+        """Which listed pulse is fastest while meeting arrival and loss limits?
+
+        Use passage_plan.example in qutip_capabilities. Test both orders
+        of qutip_lossy_passage at each of 1 to 16 distinct durations_us.
+        min_arrival and max_loss are inclusive probabilities. Check
+        near_boundary for results within 1e-9 of either limit. Ties favor
+        receiver_first. If no option qualifies, selected is null and
+        alternatives still explains each decision. Synthetic local model.
+        """
+        return await runtime.execute("qutip_passage_plan", request)
 
     async def qutip_lossy_passage(request: dict[str, Any]) -> dict[str, Any]:
         """How often is an excitation lost en route from site 1 to site 3?
@@ -2572,7 +2637,7 @@ def serve():
     for fn in (qutip_capabilities, qutip_example, qutip_simulate, qutip_relaxation,
                qutip_hahn_echo, qutip_rabi, qutip_zeno, qutip_leggett_garg,
                qutip_path_interference, qutip_excitation_transfer, qutip_qubit_transfer,
-               qutip_adiabatic_passage, qutip_lossy_passage,
+               qutip_adiabatic_passage, qutip_lossy_passage, qutip_passage_plan,
                qutip_frequency_sweep, qutip_cavity_exchange,
                qutip_cavity_emission, qutip_photon_g2, qutip_photon_counts, qutip_photon_detector,
                qutip_ramsey_field, qutip_thermometry, qutip_tomography, qutip_helstrom,
