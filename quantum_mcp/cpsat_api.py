@@ -11,6 +11,7 @@ from .circuit_checks import digest
 
 SDK = {"ortools": "9.15.6755"}
 MAX_SITES, MAX_ROWS = 64, 256
+MAX_MINUTES = 1_000_000
 MODES = ("prove", "first")
 
 
@@ -27,7 +28,16 @@ def cpsat_capabilities() -> dict[str, Any]:
     return {
         "product": "Polisplexity Quantum MCP", "version": __version__, "schema_version": 1,
         "operations": ["cpsat_capabilities", "cpsat_example", "cpsat_solve", "cpsat_site_closure",
-                       "cpsat_site_capacity", "cpsat_site_equity", "cpsat_zone_assignment"],
+                       "cpsat_site_capacity", "cpsat_site_equity", "cpsat_zone_assignment",
+                       "cpsat_site_deadline"],
+        "site_deadline": {
+            "method": "local-exact-enumeration", "requires_solver": False,
+            "objective": "Minimize the longest trip while assigning every origin to one of two sites",
+            "capacity_per_site": [0, MAX_ROWS], "origin_index_base": 0,
+            "integer_minutes": [0, MAX_MINUTES], "unreachable": None,
+            "example": {"request": {"schema_version": 1, "sites": ["A", "B", "C"],
+                                    "capacities": {"A": 2, "B": 2, "C": 2},
+                                    "minutes": [[1, 9, 4], [1, 9, 5], [1, 9, 6], [9, 1, 1]]}}},
         "zone_assignment": {
             "method": "local-exact-enumeration", "requires_solver": False,
             "objective": "Maximize the lowest share assigned a place in any zone",
@@ -140,9 +150,9 @@ def cpsat_site_closure(request: dict[str, Any]) -> dict[str, Any]:
             **coverage.single_closure(mapper_api._problem(data))}
 
 
-def _capacities(request, data):
+def _capacities(request, sites):
     caps = request["capacities"]
-    if (type(caps) is not dict or set(caps) != set(data["sites"])
+    if (type(caps) is not dict or set(caps) != set(sites)
             or any(type(n) is not int or not 0 <= n <= MAX_ROWS for n in caps.values())):
         raise ValueError(f"Expected one integer capacity from 0 to {MAX_ROWS} for each site")
     return caps
@@ -170,7 +180,7 @@ def cpsat_site_capacity(request: dict[str, Any]) -> dict[str, Any]:
     data = mapper_api.validate_incidence(
         {k: v for k, v in request.items() if k != "capacities"},
         max_sites=MAX_SITES, max_origins=MAX_ROWS)
-    caps = _capacities(request, data)
+    caps = _capacities(request, data["sites"])
     return {"schema_version": 1, "input_sha256": digest({**data, "capacities": caps}),
             "execution_kind": "local-exact-enumeration", "physical_device": False,
             "sampling": False, "origin_index_base": 0,
@@ -210,11 +220,34 @@ def cpsat_zone_assignment(request: dict[str, Any]) -> dict[str, Any]:
     data = mapper_api.validate_incidence(
         {k: v for k, v in request.items() if k not in ("zones", "capacities")},
         max_sites=MAX_SITES, max_origins=MAX_ROWS)
-    zones, caps = _zones(request, data), _capacities(request, data)
+    zones, caps = _zones(request, data), _capacities(request, data["sites"])
     return {"schema_version": 1, "input_sha256": digest({**data, "zones": zones, "capacities": caps}),
             "execution_kind": "local-exact-enumeration", "physical_device": False,
             "sampling": False, "origin_index_base": 0,
             **coverage.zone_assignment(mapper_api._problem(data), zones, caps)}
+
+
+def cpsat_site_deadline(request: dict[str, Any]) -> dict[str, Any]:
+    """Find the shortest time limit that gives every origin a place at two sites.
+
+    Send schema_version 1, sites, capacities and minutes (one row per origin,
+    columns in site order). Use integer minutes or null for unreachable trips.
+    Get all optimal pairs and one assignment. If infeasible, the example shows
+    maximum service without a time limit. See cpsat_capabilities for an example.
+    """
+    if type(request) is not dict or request.keys() != {"schema_version", "sites", "minutes", "capacities"}:
+        raise ValueError("Expected exactly schema_version, sites, minutes and capacities")
+    sites, minutes = mapper_api.validate_site_rows(
+        request, "minutes", max_sites=MAX_SITES, max_origins=MAX_ROWS)
+    caps = _capacities(request, sites)
+    for row in minutes:
+        if (type(row) is not list or len(row) != len(sites)
+                or any(t is not None and (type(t) is not int or not 0 <= t <= MAX_MINUTES) for t in row)):
+            raise ValueError(f"Each row needs an integer from 0 to {MAX_MINUTES} or null per site")
+    return {"schema_version": 1, "input_sha256": digest(request),
+            "execution_kind": "local-exact-enumeration", "physical_device": False,
+            "sampling": False, "origin_index_base": 0,
+            **coverage.site_deadline(sites, minutes, caps)}
 
 
 def serve():
@@ -233,6 +266,6 @@ def serve():
 
     hints = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
     for fn in (cpsat_capabilities, cpsat_example, cpsat_solve, cpsat_site_closure,
-               cpsat_site_capacity, cpsat_site_equity, cpsat_zone_assignment):
+               cpsat_site_capacity, cpsat_site_equity, cpsat_zone_assignment, cpsat_site_deadline):
         server.tool(annotations=hints)(fn)
     server.run(transport="stdio")

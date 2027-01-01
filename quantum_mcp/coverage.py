@@ -156,6 +156,43 @@ def capacity_assignment(problem, capacities):
             "served_gain": limited["optimum"] - unlimited["example"]["served"]}
 
 
+def site_deadline(sites, minutes, capacities):
+    """Minimize the longest assigned trip for exactly two sites and unit demands."""
+    origins = tuple(str(i) for i in range(len(minutes)))
+    times = sorted({t for row in minutes for t in row if t is not None})
+
+    def at(limit):
+        reach = tuple(frozenset(key for key, row in zip(origins, minutes, strict=True)
+                                if row[j] is not None and row[j] <= limit)
+                      for j in range(len(sites)))
+        problem = CoverageProblem(tuple(sites), origins, reach)
+        return capacity_assignment(problem, capacities)["limited"]
+
+    # Increasing the limit only adds options. Feasibility changes at input times.
+    upper = at(times[-1] if times else 0)
+    result = {"origin_count": len(origins), "one_minute_less": None}
+    if upper["optimum"] < len(origins):
+        return {**result, "status": "infeasible", "minimum_minutes": None,
+                "optimal_pairs": [], "example": upper["example"]}
+
+    low, high = 0, len(times) - 1
+    while low < high:
+        mid = (low + high) // 2
+        trial = at(times[mid])
+        if trial["optimum"] == len(origins):
+            high, upper = mid, trial
+        else:
+            low = mid + 1
+
+    limit = times[high]
+    if limit > 0:
+        below = at(limit - 1)
+        result["one_minute_less"] = {"minutes": limit - 1, "max_served": below["optimum"],
+                                     "example": below["example"]}
+    return {**result, "status": "optimal", "minimum_minutes": limit,
+            "optimal_pairs": upper["optimal_pairs"], "example": upper["example"]}
+
+
 def _ratio(value):
     return {"numerator": value.numerator, "denominator": value.denominator}
 

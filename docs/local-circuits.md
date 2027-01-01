@@ -3785,6 +3785,55 @@ These results depend on the input grouping and count origins equally.
 They measure neither population served nor available places. This is
 classical CPU enumeration with no solver, quantum device or sampling.
 
+## How short can the trip limit be with two sites and limited places?
+
+Four people need one place each. The three candidate sites have two
+places apiece. With a three-minute limit everyone can reach at least one
+site, but the first three people can only reach A. One would miss out.
+Allow four minutes and the first person can go to C. Assign the four
+rows to C, A, A and C. Only A and C work at that limit.
+
+Call `cpsat_site_deadline` on `cpsat-serve` with this synthetic example
+from `cpsat_capabilities` under `site_deadline.example`. For
+`python -m quantum_mcp cpsat-site-deadline`, send the inner request on
+standard input.
+
+```json
+{
+  "request": {
+    "schema_version": 1,
+    "sites": ["A", "B", "C"],
+    "capacities": {"A": 2, "B": 2, "C": 2},
+    "minutes": [[1, 9, 4], [1, 9, 5], [1, 9, 6], [9, 1, 1]]
+  }
+}
+```
+
+Supply 2 to 64 distinct site IDs and 1 to 256 rows. Each row lists
+trip times in site order. Use whole minutes from 0 to 1,000,000 and
+`null` for an impossible trip. Zero is a valid trip. Each capacity is
+an integer from 0 to 256. Exactly two sites are selected. Either can
+have unused places.
+
+- For `status` equal to `optimal`, read `minimum_minutes` and every
+  tied pair in `optimal_pairs`. Here the minimum is 4. At one minute
+  less, the maximum served across **all** pairs is 3. See
+  `one_minute_less.max_served`. The comparison is null for a zero
+  minimum or an infeasible request.
+- For `infeasible`, no pair can serve everyone even without a time
+  limit. The minimum is null, the pair list is empty and `example`
+  shows one assignment serving as many rows as possible.
+- Each example gives zero-based `assigned_rows` by site. For that
+  pair, `no_access_rows` lists rows outside both sites at the given
+  limit. The reachable rows left without places are in
+  `no_capacity_rows`. Other assignments may serve different people.
+
+The classical CPU calculation searches the distinct times in the
+table. Increasing the limit can only add options. At each step it
+checks every pair, placing rows with a single option before shared
+rows. It minimizes the longest assigned trip, with no secondary
+objective for total time. It uses no routing service or solver.
+
 ## Which two sites give the least served zone the most places per person?
 
 In a fictional signup, everyone can reach A or B, but A has only one

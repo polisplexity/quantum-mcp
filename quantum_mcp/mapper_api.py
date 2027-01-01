@@ -49,19 +49,25 @@ def prepare(request):
     return validate_incidence(request, max_sites=8, max_origins=64)
 
 
-def validate_incidence(request, *, max_sites, max_origins):
-    """Validate the shared site table without increasing any circuit's limits."""
-    if type(request) is not dict or request.keys() != {"schema_version", "sites", "origins"}:
-        raise ValueError("Expected exactly schema_version, sites and origins")
+def validate_site_rows(request, row_key, *, max_sites, max_origins):
+    """Check dimensions and column identifiers shared by both table formats."""
     if type(request["schema_version"]) is not int or request["schema_version"] != 1:
         raise ValueError("Expected integer schema_version 1")
-    sites, rows = request["sites"], request["origins"]
+    sites, rows = request["sites"], request[row_key]
     if (type(sites) is not list or not 2 <= len(sites) <= max_sites
             or any(type(site) is not str or not re.fullmatch(SITE_ID, site) for site in sites)
             or len(set(sites)) != len(sites)):
         raise ValueError(f"Expected 2 to {max_sites} distinct ASCII site identifiers matching " + SITE_ID)
     if type(rows) is not list or not 1 <= len(rows) <= max_origins:
         raise ValueError(f"Expected 1 to {max_origins} origin rows")
+    return sites, rows
+
+
+def validate_incidence(request, *, max_sites, max_origins):
+    """Validate the shared site table without increasing any circuit's limits."""
+    if type(request) is not dict or request.keys() != {"schema_version", "sites", "origins"}:
+        raise ValueError("Expected exactly schema_version, sites and origins")
+    sites, rows = validate_site_rows(request, "origins", max_sites=max_sites, max_origins=max_origins)
     for row in rows:
         if (type(row) is not list or len(row) > len(sites)
                 or any(type(site) is not str or site not in sites for site in row)
