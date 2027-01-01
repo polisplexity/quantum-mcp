@@ -27,7 +27,16 @@ def cpsat_capabilities() -> dict[str, Any]:
     return {
         "product": "Polisplexity Quantum MCP", "version": __version__, "schema_version": 1,
         "operations": ["cpsat_capabilities", "cpsat_example", "cpsat_solve", "cpsat_site_closure",
-                       "cpsat_site_capacity", "cpsat_site_equity"],
+                       "cpsat_site_capacity", "cpsat_site_equity", "cpsat_zone_assignment"],
+        "zone_assignment": {
+            "method": "local-exact-enumeration", "requires_solver": False,
+            "objective": "Maximize the lowest share assigned a place in any zone",
+            "zones": [2, MAX_ROWS], "zone_id_pattern": mapper_api.SITE_ID,
+            "capacity_per_site": [0, MAX_ROWS], "origin_index_base": 0,
+            "example": {"request": {"schema_version": 1, "sites": ["A", "B", "C"],
+                                    "origins": [["A", "C"] for _ in range(3)] + [["A"], ["B", "C"], ["B"]],
+                                    "zones": ["West"] * 4 + ["East"] * 2,
+                                    "capacities": {"A": 1, "B": 2, "C": 3}}}},
         "site_equity": {
             "method": "local-exact-enumeration", "requires_solver": False,
             "objective": "Maximize the lowest fraction of origins reached in any zone",
@@ -131,6 +140,24 @@ def cpsat_site_closure(request: dict[str, Any]) -> dict[str, Any]:
             **coverage.single_closure(mapper_api._problem(data))}
 
 
+def _capacities(request, data):
+    caps = request["capacities"]
+    if (type(caps) is not dict or set(caps) != set(data["sites"])
+            or any(type(n) is not int or not 0 <= n <= MAX_ROWS for n in caps.values())):
+        raise ValueError(f"Expected one integer capacity from 0 to {MAX_ROWS} for each site")
+    return caps
+
+
+def _zones(request, data):
+    zones = request["zones"]
+    if (type(zones) is not list or len(zones) != len(data["origins"])
+            or any(type(z) is not str or not re.fullmatch(mapper_api.SITE_ID, z) for z in zones)):
+        raise ValueError("Expected one zone per origin matching " + mapper_api.SITE_ID)
+    if len(set(zones)) < 2:
+        raise ValueError("Include at least two distinct zones")
+    return zones
+
+
 def cpsat_site_capacity(request: dict[str, Any]) -> dict[str, Any]:
     """Choose two sites and assign one place per served origin.
 
@@ -143,10 +170,7 @@ def cpsat_site_capacity(request: dict[str, Any]) -> dict[str, Any]:
     data = mapper_api.validate_incidence(
         {k: v for k, v in request.items() if k != "capacities"},
         max_sites=MAX_SITES, max_origins=MAX_ROWS)
-    caps = request["capacities"]
-    if (type(caps) is not dict or set(caps) != set(data["sites"])
-            or any(type(n) is not int or not 0 <= n <= MAX_ROWS for n in caps.values())):
-        raise ValueError(f"Expected one integer capacity from 0 to {MAX_ROWS} for each site")
+    caps = _capacities(request, data)
     return {"schema_version": 1, "input_sha256": digest({**data, "capacities": caps}),
             "execution_kind": "local-exact-enumeration", "physical_device": False,
             "sampling": False, "origin_index_base": 0,
@@ -166,16 +190,31 @@ def cpsat_site_equity(request: dict[str, Any]) -> dict[str, Any]:
     data = mapper_api.validate_incidence(
         {k: v for k, v in request.items() if k != "zones"},
         max_sites=MAX_SITES, max_origins=MAX_ROWS)
-    zones = request["zones"]
-    if (type(zones) is not list or len(zones) != len(data["origins"])
-            or any(type(z) is not str or not re.fullmatch(mapper_api.SITE_ID, z) for z in zones)):
-        raise ValueError("Expected one zone per origin matching " + mapper_api.SITE_ID)
-    if len(set(zones)) < 2:
-        raise ValueError("Include at least two distinct zones")
+    zones = _zones(request, data)
     return {"schema_version": 1, "input_sha256": digest({**data, "zones": zones}),
             "execution_kind": "local-exact-enumeration", "physical_device": False,
             "sampling": False, "origin_index_base": 0,
             **coverage.zone_coverage(mapper_api._problem(data), zones)}
+
+
+def cpsat_zone_assignment(request: dict[str, Any]) -> dict[str, Any]:
+    """Choose two sites to maximize the smallest share given a place in any zone.
+
+    Use schema_version 1, sites, origins, zones and capacities. Compare the
+    reach-only choice with the capacity-aware choice. Both examples assign
+    distinct rows under the actual limits. Unreachable rows count in zone
+    sizes. Classical enumeration only. See cpsat_capabilities for an example.
+    """
+    if type(request) is not dict or not {"zones", "capacities"} <= request.keys():
+        raise ValueError("Include zones and capacities with the incidence table")
+    data = mapper_api.validate_incidence(
+        {k: v for k, v in request.items() if k not in ("zones", "capacities")},
+        max_sites=MAX_SITES, max_origins=MAX_ROWS)
+    zones, caps = _zones(request, data), _capacities(request, data)
+    return {"schema_version": 1, "input_sha256": digest({**data, "zones": zones, "capacities": caps}),
+            "execution_kind": "local-exact-enumeration", "physical_device": False,
+            "sampling": False, "origin_index_base": 0,
+            **coverage.zone_assignment(mapper_api._problem(data), zones, caps)}
 
 
 def serve():
@@ -194,6 +233,6 @@ def serve():
 
     hints = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
     for fn in (cpsat_capabilities, cpsat_example, cpsat_solve, cpsat_site_closure,
-               cpsat_site_capacity, cpsat_site_equity):
+               cpsat_site_capacity, cpsat_site_equity, cpsat_zone_assignment):
         server.tool(annotations=hints)(fn)
     server.run(transport="stdio")

@@ -151,7 +151,7 @@ def main():
                mapper_api.mapper_capabilities, mapper_api.mapper_example, mapper_api.mapper_encode,
                qaoa_api.qaoa_capabilities, qaoa_api.qaoa_example, qaoa_api.qaoa_compare,
                cpsat_api.cpsat_capabilities, cpsat_api.cpsat_example, cpsat_api.cpsat_solve,
-               cpsat_api.cpsat_site_equity,
+               cpsat_api.cpsat_site_equity, cpsat_api.cpsat_zone_assignment,
                highs_api.highs_capabilities, highs_api.highs_example, highs_api.highs_solve,
                dimod_api.dimod_capabilities, dimod_api.dimod_example, dimod_api.dimod_solve,
                pulser_api.pulser_capabilities, pulser_api.pulser_example, pulser_api.pulser_emulate,

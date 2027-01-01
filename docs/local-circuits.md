@@ -3785,6 +3785,65 @@ These results depend on the input grouping and count origins equally.
 They measure neither population served nor available places. This is
 classical CPU enumeration with no solver, quantum device or sampling.
 
+## Which two sites give the least served zone the most places per person?
+
+In a fictional signup, everyone can reach A or B, but A has only one
+place for four people in the west. Opening B and C instead gives three
+of them a place and still serves both people in the east.
+
+| Pair | West served | East served | Lowest share served | Total served |
+|---|---:|---:|---:|---:|
+| A and B | 1/4 | 2/2 | 1/4 | 3/6 |
+| A and C | 3/4 | 1/2 | 1/2 | 4/6 |
+| B and C | 3/4 | 2/2 | 3/4 | 5/6 |
+
+On `cpsat-serve` call `cpsat_zone_assignment` with the example below.
+It is also available in `zone_assignment.example` from `cpsat_capabilities`.
+For `python -m quantum_mcp cpsat-zone-assignment` pass the inner request
+object on standard input.
+
+```json
+{
+  "request": {
+    "schema_version": 1,
+    "sites": ["A", "B", "C"],
+    "origins": [["A", "C"], ["A", "C"], ["A", "C"], ["A"], ["B", "C"], ["B"]],
+    "zones": ["West", "West", "West", "West", "East", "East"],
+    "capacities": {"A": 1, "B": 2, "C": 3}
+  }
+}
+```
+
+Use the [zone table](#which-two-sites-improve-access-in-the-least-covered-zone)
+with 2 to 64 sites, 2 to 256 rows and at least two zones. Supply one
+integer capacity from 0 to 256 for every site. Each row represents a
+distinct request for one place. An empty row still counts in its zone.
+
+- `unlimited.optimum` maximizes the minimum **reachable** share, then
+  the total reachable count for the example.
+- `limited.optimum` maximizes the minimum **assigned** share, then
+  the total assigned count for the example. Both objectives return all
+  primary ties in input order. The example uses input order to resolve
+  any remaining ties.
+
+Both examples allocate actual places to maximize the smallest served
+share for that pair. Compare `minimum_reachable_share` with
+`minimum_share`. Read `assigned_rows` by site, `no_access_rows` for
+requests outside both sites and `no_capacity_rows` for reachable requests
+left without a place. Row numbers start at zero. Each example shows one
+valid allocation. Individual choices can differ across tied allocations.
+An unreachable zone forces every pair to tie at zero for service.
+
+The classical CPU calculation enumerates pairs. It tests exact fractions
+by rounding each zone quota up to a whole number of places. For a quota
+of `k`, at least `k` distinct rows must reach the pair. At least
+`max(0, k - right_reach)` and at most `min(k, left_reach)` go to the
+left site. The sum of these intervals must intersect the range allowed
+by both capacities. Shared rows can then switch sites to admit further
+requests without displacing anyone already served. The calculation
+uses neither a solver nor quantum hardware. It assumes equal row weights
+and fixed eligibility, with no travel or demand estimates.
+
 ## Check which origins change across tied optima
 
 Two decisions with the same objective can serve different origins.

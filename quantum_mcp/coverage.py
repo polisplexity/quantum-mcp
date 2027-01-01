@@ -156,6 +156,10 @@ def capacity_assignment(problem, capacities):
             "served_gain": limited["optimum"] - unlimited["example"]["served"]}
 
 
+def _ratio(value):
+    return {"numerator": value.numerator, "denominator": value.denominator}
+
+
 def zone_coverage(problem, zones):
     """Compare total reach and the smallest fraction reached in any input zone."""
     groups = {}
@@ -171,15 +175,12 @@ def zone_coverage(problem, zones):
         floor = min(shares[len(rows)][len(covered & rows)] for rows in groups.values())
         scores[pair] = len(covered), floor
 
-    def ratio(value):
-        return {"numerator": value.numerator, "denominator": value.denominator}
-
     def summarize(primary):
         summary, pair = _best_pairs(problem, scores, primary)
         covered = problem.covered(pair)
         count, floor = scores[pair]
         if primary == 1:
-            summary["optimum"] = ratio(floor)
+            summary["optimum"] = _ratio(floor)
         by_zone, worst = [], []
         for zone, rows in groups.items():
             hits = len(covered & rows)
@@ -187,7 +188,7 @@ def zone_coverage(problem, zones):
             if shares[len(rows)][hits] == floor:
                 worst.append(zone)
         summary["example"] = {"pair": [problem.sites[i] for i in pair], "covered": count,
-                              "minimum_share": ratio(floor), "zones": by_zone, "worst_zones": worst}
+                              "minimum_share": _ratio(floor), "zones": by_zone, "worst_zones": worst}
         return summary, covered
 
     total, old = summarize(0)
@@ -196,6 +197,140 @@ def zone_coverage(problem, zones):
             "total": total, "maximin": maximin, "coverage_cost": len(old) - len(new),
             "gained_rows": [k for k, key in enumerate(problem.origins) if key in new and key not in old],
             "lost_rows": [k for k, key in enumerate(problem.origins) if key in old and key not in new]}
+
+
+def _zone_bounds(counts, places, needs):
+    """Return a feasible left-site count per zone, or None if any quota fails."""
+    a, b = places
+    extra_left = sum(needs) - b
+    if extra_left > a:
+        return None
+    lower, upper = [], []
+    for (left, right, union), need in zip(counts, needs):
+        if need > union:
+            return None
+        # At least need - right rows must go left. The union bound prevents
+        # using a shared row twice, even when both sites reach the full zone.
+        lower.append(max(0, need - right))
+        upper.append(min(need, left))
+    if sum(lower) > a or sum(upper) < extra_left:
+        return None
+    extra_left -= sum(lower)
+    for i, limit in enumerate(upper):
+        if extra_left <= 0:
+            break
+        take = min(extra_left, limit - lower[i])
+        lower[i] += take
+        extra_left -= take
+    return lower
+
+
+def _zone_witness(problem, pair, groups, places, needs, left_counts):
+    """Meet every quota, then extend the matching without dropping any row."""
+    left, right = (problem.reach[i] for i in pair)
+    both = left & right
+    exclusive_sets = left - right, right - left
+    assigned = [[], []]
+    for rows, need, count in zip(groups.values(), needs, left_counts):
+        shared = [k for k in rows if problem.origins[k] in both]
+        for side, (exclusive, target) in enumerate(zip(exclusive_sets, (count, need - count))):
+            use = [k for k in rows if problem.origins[k] in exclusive][:target]
+            take = target - len(use)
+            assigned[side].extend(use + shared[:take])
+            del shared[:take]
+
+    reserved = set(assigned[0] + assigned[1])
+    outside, full = [], []
+    for k, origin in enumerate(problem.origins):
+        if k in reserved:
+            continue
+        if origin not in left and origin not in right:
+            outside.append(k)
+            continue
+        for side, reach in enumerate((left, right)):
+            if origin not in reach:
+                continue
+            if len(assigned[side]) < places[side]:
+                assigned[side].append(k)
+                break
+            # With only two sites, an augmenting path moves at most one
+            # shared row to the opposite site before filling its old place.
+            other = 1 - side
+            if len(assigned[other]) < places[other]:
+                move = next((r for r in assigned[side] if problem.origins[r] in both), None)
+                if move is not None:
+                    assigned[side].remove(move)
+                    assigned[other].append(move)
+                    assigned[side].append(k)
+                    break
+        else:
+            full.append(k)
+    return {problem.sites[i]: sorted(rows) for i, rows in zip(pair, assigned)}, outside, full
+
+
+def zone_assignment(problem, zones, capacities):
+    """Compare the reach-only and capacity-aware maximin choices for two sites."""
+    groups = {}
+    for k, zone in enumerate(zones):
+        groups.setdefault(zone, []).append(k)
+    sizes = [len(rows) for rows in groups.values()]
+    members = [{problem.origins[k] for k in rows} for rows in groups.values()]
+    # Every possible minimum is a count divided by one of the zone sizes.
+    shares = {n: [Fraction(k, n) for k in range(n + 1)] for n in set(sizes)}
+    levels = sorted({f for row in shares.values() for f in row})
+    quotas = [[-(-f.numerator * n // f.denominator) for n in sizes] for f in levels]
+    unlimited, limited = {}, {}
+
+    def evaluate(pair):
+        left, right = (problem.reach[i] for i in pair)
+        places = tuple(capacities[problem.sites[i]] for i in pair)
+        union = left | right
+        counts = [(len(g & left), len(g & right), len(g & union)) for g in members]
+        # Feasibility is monotone. Zero places are always sufficient at level zero.
+        lo, hi = 0, len(levels)
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            if _zone_bounds(counts, places, quotas[mid]) is None:
+                hi = mid
+            else:
+                lo = mid
+        return counts, places, lo
+
+    for pair in combinations(range(len(problem.sites)), 2):
+        counts, (a, b), level = evaluate(pair)
+        reachable = sum(u for _, _, u in counts)
+        reach_floor = min(shares[n][u] for (_, _, u), n in zip(counts, sizes))
+        unlimited[pair] = reachable, reach_floor
+        # Upper bounds from distinct rows, both capacities and each one-site cut.
+        # The quota matching can be extended to this size by augmenting paths.
+        served = min(reachable, a + b, a + len(problem.reach[pair[1]]), b + len(problem.reach[pair[0]]))
+        limited[pair] = served, levels[level]
+
+    def summarize(scores):
+        summary, pair = _best_pairs(problem, scores, 1)
+        summary["optimum"] = _ratio(summary["optimum"])
+        counts, places, level = evaluate(pair)
+        needs = quotas[level]
+        left_counts = _zone_bounds(counts, places, needs)
+        assigned, outside, full = _zone_witness(problem, pair, groups, places, needs, left_counts)
+        served = {k for rows in assigned.values() for k in rows}
+        by_zone, worst = [], []
+        for (zone, rows), (_, _, reach) in zip(groups.items(), counts):
+            hits = len(served.intersection(rows))
+            by_zone.append({"zone": zone, "origins": len(rows), "reachable": reach, "served": hits})
+            if Fraction(hits, len(rows)) == levels[level]:
+                worst.append(zone)
+        if len(served) != limited[pair][0] or not worst:
+            raise RuntimeError("Zone assignment disagrees with the exact objective")
+        summary["example"] = {"pair": list(assigned), "reachable": unlimited[pair][0],
+                              "served": len(served), "assigned_rows": assigned, "no_access_rows": outside,
+                              "no_capacity_rows": full, "zones": by_zone, "worst_zones": worst,
+                              "minimum_reachable_share": _ratio(unlimited[pair][1]),
+                              "minimum_share": _ratio(levels[level])}
+        return summary
+
+    return {"origin_count": len(zones), "pairs_checked": len(limited),
+            "unlimited": summarize(unlimited), "limited": summarize(limited)}
 
 
 def greedy(problem):

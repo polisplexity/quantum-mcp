@@ -178,8 +178,8 @@ or benchmark reference), research (later experiment).
 
 - **Upstream interface** — OR-Tools 9.15.6755 CpModel, CpSolver, Boolean variables and objective bounds.
 - **Reuse** — Maximize distinct origins reached by two sites with one local CP-SAT worker.
-- **Build** — Expose first-solution and proof modes, solver status, time and bounds. Independently enumerate every tied optimum. Offer separate exact comparisons of closures, capacities and minimum zone coverage on the same endpoint.
-- **Acceptance test** — Check eight small tables against exhaustive coverage. Reject false proofs and invalid bounds. On 32 sites distinguish the first feasible pair from the proven optimum across 496 pairs. For zones of seven and two origins verify the switch from seven covered with one zone at zero to six with a minimum share of 4/7.
+- **Build** — Expose first-solution and proof modes, solver status, time and bounds. Independently enumerate every tied optimum. Compare closures, capacity and minimum zone coverage. Assign limited places to maximize the share served in the least served zone.
+- **Acceptance test** — Check eight small tables against exhaustive coverage. Reject false proofs and invalid bounds. On 32 sites distinguish the first feasible pair from the proven optimum across 496 pairs. For zones of seven and two origins verify the switch from seven covered with one zone at zero to six with a minimum share of 4/7. On six rows with capacities of 1, 2 and 3, verify the switch from 1/4 to 3/4 served in the worst zone.
 - **Sources** — [Upstream source 1](https://developers.google.com/optimization/cp/cp_solver/), [Upstream source 2](https://pypi.org/project/ortools/9.15.6755/)
 
 <a id="highs"></a>
